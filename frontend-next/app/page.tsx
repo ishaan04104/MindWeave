@@ -97,11 +97,21 @@ export default function HomePage() {
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoStatus, setDemoStatus] = useState("");
   const [demoError, setDemoError] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
 
   useEffect(() => {
+    const activeTheme = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    setTheme(activeTheme);
     const stored = window.localStorage.getItem("mindweave_access_token");
     if (stored) setToken(stored);
   }, []);
+
+  function toggleTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    window.localStorage.setItem("mindweave_theme", next);
+  }
 
   useEffect(() => {
     if (!token) return;
@@ -378,6 +388,14 @@ export default function HomePage() {
             <b>{page}</b>
           </div>
           <div className="topbar-right">
+            <button
+              type="button"
+              className="secondary-button btn-sm"
+              aria-label="Toggle color theme"
+              onClick={toggleTheme}
+            >
+              {theme === "dark" ? "☀ Light" : "☾ Dark"}
+            </button>
             <span className="status-pill">
               <span className="status-dot" />{" "}
               {canWrite(workspace?.role) ? "Local-first ready" : "Read-only (viewer)"}

@@ -122,7 +122,7 @@ export function EvalRunDetails({ run, onClose }: { run: EvalRunRecord; onClose?:
       {cases.length > 0 && (
         <div className="stack" style={{ gap: 10 }}>
           {cases.map((c, idx) => (
-            <div className="panel panel-tight stack" key={idx} style={{ background: "#fff", gap: 8 }}>
+            <div className="panel panel-tight stack" key={idx} style={{ background: "var(--surface)", gap: 8 }}>
               <div className="panel-heading" style={{ marginBottom: 0 }}>
                 <b className="small">
                   Case {idx + 1}: {c.question || "Evaluation item"}

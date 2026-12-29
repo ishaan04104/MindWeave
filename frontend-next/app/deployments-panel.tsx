@@ -1150,7 +1150,7 @@ export function DeploymentsPanel({
                 {datasets.map((ds) => {
                   const checked = draft.selected_datasets.includes(ds.name);
                   return (
-                    <label className="inline-check" key={ds.id} style={{ padding: "5px 10px", background: "#fff", border: "1px solid var(--border)", borderRadius: 8 }}>
+                    <label className="inline-check" key={ds.id} style={{ padding: "5px 10px", background: "var(--surface)", border: "1px solid var(--border)", borderRadius: 8 }}>
                       <input
                         type="checkbox"
                         checked={checked}
