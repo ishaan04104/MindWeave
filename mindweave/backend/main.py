@@ -39,7 +39,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         CORSMiddleware,
         allow_origins=app_settings.cors_origins,
         allow_origin_regex=(
-            r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$"
+            # Development often uses localhost, 127.0.0.1, or the Mac's LAN
+            # address depending on how the browser was opened. Production
+            # continues to use the explicit allowlist above.
+            r"^https?://[^/]+$"
             if app_settings.environment == "development"
             else None
         ),
@@ -57,6 +60,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "docs": "/docs",
             "health": f"{app_settings.api_v1_prefix}/health",
         }
+
+    @app.get("/health", tags=["root"])
+    def root_health() -> dict[str, str]:
+        """Simple process check for local tooling; detailed health is under /api/v1."""
+        return {"status": "ok", "health": f"{app_settings.api_v1_prefix}/health"}
 
     return app
 
