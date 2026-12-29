@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useState } from "react";
 import { api, Dataset } from "../lib/api";
+import { canWrite } from "../lib/rbac";
 import { EvalRunDetails, EvalRunRecord } from "./eval-details";
 import { ModelPicker } from "./model-picker";
 
@@ -267,15 +268,18 @@ export function DeploymentsPanel({
   token,
   workspaceId,
   datasets,
+  role,
   initialType,
   initialMode = "catalog",
 }: {
   token: string;
   workspaceId: string;
   datasets: Dataset[];
+  role?: string;
   initialType?: DeploymentType;
   initialMode?: "catalog" | "create";
 }) {
+  const allowWrite = canWrite(role);
   const root = `/workspaces/${workspaceId}/agents/deployed`;
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [filter, setFilter] = useState<"all" | DeploymentType>("all");
@@ -653,15 +657,17 @@ export function DeploymentsPanel({
           >
             Catalog ({deployments.length})
           </button>
-          <button
-            className={view === "create" ? "primary-button" : "secondary-button"}
-            onClick={() => {
-              applyBlueprint("rag");
-              setView("create");
-            }}
-          >
-            + New Deployment
-          </button>
+          {allowWrite && (
+            <button
+              className={view === "create" ? "primary-button" : "secondary-button"}
+              onClick={() => {
+                applyBlueprint("rag");
+                setView("create");
+              }}
+            >
+              + New Deployment
+            </button>
+          )}
         </div>
       </div>
 
@@ -670,30 +676,32 @@ export function DeploymentsPanel({
 
       {view === "catalog" && (
         <>
-          <div className="blueprint-grid" style={{ marginBottom: 6 }}>
-            {(["rag", "agent", "analytics", "hybrid"] as DeploymentType[]).map((type) => {
-              const bp = BLUEPRINTS[type];
-              return (
-                <button
-                  key={type}
-                  className="blueprint-card"
-                  onClick={() => {
-                    applyBlueprint(type);
-                    setView("create");
-                  }}
-                >
-                  <div className="blueprint-icon" style={{ background: bp.bg, color: bp.color }}>
-                    {bp.icon}
-                  </div>
-                  <h3>Deploy {bp.label}</h3>
-                  <p>{bp.description}</p>
-                  <span className="small" style={{ color: bp.color, fontWeight: 700 }}>
-                    Launch wizard →
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          {allowWrite && (
+            <div className="blueprint-grid" style={{ marginBottom: 6 }}>
+              {(["rag", "agent", "analytics", "hybrid"] as DeploymentType[]).map((type) => {
+                const bp = BLUEPRINTS[type];
+                return (
+                  <button
+                    key={type}
+                    className="blueprint-card"
+                    onClick={() => {
+                      applyBlueprint(type);
+                      setView("create");
+                    }}
+                  >
+                    <div className="blueprint-icon" style={{ background: bp.bg, color: bp.color }}>
+                      {bp.icon}
+                    </div>
+                    <h3>Deploy {bp.label}</h3>
+                    <p>{bp.description}</p>
+                    <span className="small" style={{ color: bp.color, fontWeight: 700 }}>
+                      Launch wizard →
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="chip-bar">
             {(["all", "rag", "agent", "analytics", "hybrid"] as const).map((key) => (
@@ -751,15 +759,19 @@ export function DeploymentsPanel({
                       <button className="primary-button btn-sm" onClick={() => openPlayground(item)}>
                         Open Playground →
                       </button>
-                      <button className="secondary-button btn-sm" onClick={() => openEdit(item)}>
-                        Configure
-                      </button>
-                      <button className="secondary-button btn-sm" onClick={() => toggleStatus(item)}>
-                        {item.status === "deployed" ? "Pause" : "Deploy"}
-                      </button>
-                      <button className="danger-button btn-sm" onClick={() => removeDeployment(item)}>
-                        Delete
-                      </button>
+                      {allowWrite && (
+                        <>
+                          <button className="secondary-button btn-sm" onClick={() => openEdit(item)}>
+                            Configure
+                          </button>
+                          <button className="secondary-button btn-sm" onClick={() => toggleStatus(item)}>
+                            {item.status === "deployed" ? "Pause" : "Deploy"}
+                          </button>
+                          <button className="danger-button btn-sm" onClick={() => removeDeployment(item)}>
+                            Delete
+                          </button>
+                        </>
+                      )}
                     </div>
                   </div>
                 );
@@ -1294,9 +1306,11 @@ export function DeploymentsPanel({
                 </span>
                 <span className={`status ${selected.status}`}>{selected.status}</span>
               </div>
-              <button className="secondary-button btn-sm" onClick={() => openEdit(selected)}>
-                Edit config
-              </button>
+              {allowWrite && (
+                <button className="secondary-button btn-sm" onClick={() => openEdit(selected)}>
+                  Edit config
+                </button>
+              )}
             </div>
             <div>
               <h2>{selected.name}</h2>
@@ -1389,14 +1403,16 @@ export function DeploymentsPanel({
                     })}
                   </div>
                 )}
-                <button
-                  type="button"
-                  className="secondary-button btn-sm"
-                  disabled={indexing}
-                  onClick={() => rebuildIndex(selected.id)}
-                >
-                  {indexing ? "Embedding chunks…" : indexInfo?.latest_index ? "↻ Rebuild Index" : "Build Index Now"}
-                </button>
+                {allowWrite && (
+                  <button
+                    type="button"
+                    className="secondary-button btn-sm"
+                    disabled={indexing}
+                    onClick={() => rebuildIndex(selected.id)}
+                  >
+                    {indexing ? "Embedding chunks…" : indexInfo?.latest_index ? "↻ Rebuild Index" : "Build Index Now"}
+                  </button>
+                )}
               </div>
             )}
 
@@ -1444,23 +1460,25 @@ export function DeploymentsPanel({
                 >
                   {showEvalDrawer ? "Hide eval metrics" : `Inspect runs (${evalHistory?.total_runs ?? 0})`}
                 </button>
-                <label
-                  className="secondary-button btn-sm"
-                  style={{ display: "inline-flex", cursor: csvEvalBusy ? "wait" : "pointer", fontWeight: 600 }}
-                >
-                  {csvEvalBusy ? "Running CSV…" : "Upload CSV Eval"}
-                  <input
-                    type="file"
-                    accept=".csv,text/csv"
-                    disabled={csvEvalBusy}
-                    style={{ display: "none" }}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) uploadAssetCsvEval(f, selected);
-                    }}
-                  />
-                </label>
+                {allowWrite && (
+                  <label
+                    className="secondary-button btn-sm"
+                    style={{ display: "inline-flex", cursor: csvEvalBusy ? "wait" : "pointer", fontWeight: 600 }}
+                  >
+                    {csvEvalBusy ? "Running CSV…" : "Upload CSV Eval"}
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      disabled={csvEvalBusy}
+                      style={{ display: "none" }}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = "";
+                        if (f) uploadAssetCsvEval(f, selected);
+                      }}
+                    />
+                  </label>
+                )}
               </div>
             </div>
 

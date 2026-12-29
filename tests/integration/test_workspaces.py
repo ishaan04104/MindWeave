@@ -388,3 +388,77 @@ def test_member_cannot_change_own_role(client: TestClient) -> None:
         headers=bearer(viewer),
     )
     assert response.status_code == 403
+
+
+def test_admin_hierarchy_self_removal_and_audit_events(client: TestClient) -> None:
+    workspace, owner, admin, member, viewer = _team(client)
+    wid = workspace["id"]
+    admin_id = _user_id(client, admin)
+    member_id = _user_id(client, member)
+    viewer_id = _user_id(client, viewer)
+
+    # Admin cannot demote or remove themselves.
+    assert (
+        client.patch(
+            f"{API}/workspaces/{wid}/members/{admin_id}",
+            json={"role": "viewer"},
+            headers=bearer(admin),
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"{API}/workspaces/{wid}/members/{admin_id}",
+            headers=bearer(admin),
+        ).status_code
+        == 403
+    )
+
+    # Promote member to admin via owner; peer admin cannot demote or remove them.
+    assert (
+        client.patch(
+            f"{API}/workspaces/{wid}/members/{member_id}",
+            json={"role": "admin"},
+            headers=bearer(owner),
+        ).status_code
+        == 200
+    )
+    assert (
+        client.patch(
+            f"{API}/workspaces/{wid}/members/{member_id}",
+            json={"role": "viewer"},
+            headers=bearer(admin),
+        ).status_code
+        == 403
+    )
+    assert (
+        client.delete(
+            f"{API}/workspaces/{wid}/members/{member_id}",
+            headers=bearer(admin),
+        ).status_code
+        == 403
+    )
+
+    # Admin CAN modify and remove a lower-privileged member/viewer.
+    assert (
+        client.patch(
+            f"{API}/workspaces/{wid}/members/{viewer_id}",
+            json={"role": "member"},
+            headers=bearer(admin),
+        ).status_code
+        == 200
+    )
+    assert (
+        client.delete(
+            f"{API}/workspaces/{wid}/members/{viewer_id}",
+            headers=bearer(admin),
+        ).status_code
+        == 204
+    )
+
+    # Every membership mutation is recorded in the workspace security audit trail.
+    events = client.get(f"{API}/workspaces/{wid}/security/events", headers=bearer(owner))
+    assert events.status_code == 200
+    event_types = {ev["event_type"] for ev in events.json()}
+    assert "workspace.member_role_updated" in event_types
+    assert "workspace.member_removed" in event_types

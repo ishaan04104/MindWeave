@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { downloadCsv, downloadJson } from "../lib/export";
+import { canReadAudit, canWrite } from "../lib/rbac";
 import { EvalRunDetails, EvalRunRecord } from "./eval-details";
 
 type EvalRun = EvalRunRecord & {
@@ -39,7 +40,17 @@ type ScanResult = {
   sanitized_text: string;
 };
 
-export function EvalSecurityPanel({ token, workspaceId }: { token: string; workspaceId: string }) {
+export function EvalSecurityPanel({
+  token,
+  workspaceId,
+  role,
+}: {
+  token: string;
+  workspaceId: string;
+  role?: string;
+}) {
+  const allowWrite = canWrite(role);
+  const allowAudit = canReadAudit(role);
   const root = `/workspaces/${workspaceId}`;
   const [tab, setTab] = useState<"eval" | "guardrails" | "cache">("eval");
 
@@ -332,7 +343,12 @@ export function EvalSecurityPanel({ token, workspaceId }: { token: string; works
               ))}
             </div>
             <div className="row-actions">
-              <button className="primary-button" onClick={runEval}>
+              <button
+                className="primary-button"
+                disabled={!allowWrite}
+                title={!allowWrite ? "Read-only (viewer) cannot save evaluations" : undefined}
+                onClick={runEval}
+              >
                 Run Evaluation
               </button>
             </div>
@@ -379,7 +395,8 @@ export function EvalSecurityPanel({ token, workspaceId }: { token: string; works
               <button
                 type="button"
                 className="primary-button"
-                disabled={!csvFile || csvBusy}
+                disabled={!allowWrite || !csvFile || csvBusy}
+                title={!allowWrite ? "Read-only (viewer) cannot run batch evaluations" : undefined}
                 onClick={runCsvEval}
               >
                 {csvBusy ? "Evaluating CSV…" : "Upload & Run CSV Eval"}
@@ -579,9 +596,11 @@ export function EvalSecurityPanel({ token, workspaceId }: { token: string; works
           <section className="panel stack" style={{ gap: 10 }}>
             <div className="panel-heading" style={{ marginBottom: 0 }}>
               <h3>Scoped Cache Controls</h3>
-              <button className="danger-button btn-sm" onClick={clearCache}>
-                Clear Workspace Cache
-              </button>
+              {allowAudit && (
+                <button className="danger-button btn-sm" onClick={clearCache}>
+                  Clear Workspace Cache
+                </button>
+              )}
             </div>
             <p className="small muted">
               Keys isolate tenant, user, model, strategy, and prompt hash so answers never leak

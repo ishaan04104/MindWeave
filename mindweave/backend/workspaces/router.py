@@ -20,6 +20,7 @@ from mindweave.backend.schemas.workspaces import (
     WorkspacePublic,
     WorkspaceUpdate,
 )
+from mindweave.backend.security.service import record_event
 from mindweave.ingestion.storage import remove_dataset_storage
 from mindweave.security.access import Permission, WorkspaceAccess, require_permission
 
@@ -106,9 +107,18 @@ def get_workspace(access: CanReadWorkspace) -> WorkspacePublic:
 def update_workspace(
     payload: WorkspaceUpdate, access: CanUpdateWorkspace, db: DbSession
 ) -> WorkspacePublic:
+    old_name = access.workspace.name
     access.workspace.name = payload.name
     db.commit()
     db.refresh(access.workspace)
+    record_event(
+        db,
+        workspace_id=access.workspace.id,
+        user_id=access.user.id,
+        event_type="workspace.updated",
+        outcome="allowed",
+        metadata={"old_name": old_name, "new_name": payload.name},
+    )
     return _workspace_public(access.workspace, access.role)
 
 
@@ -164,6 +174,14 @@ def add_member(payload: MemberAdd, access: CanManageMembers, db: DbSession) -> M
     db.add(member)
     db.commit()
     db.refresh(member)
+    record_event(
+        db,
+        workspace_id=access.workspace.id,
+        user_id=access.user.id,
+        event_type="workspace.member_added",
+        outcome="allowed",
+        metadata={"target_user_id": str(user.id), "target_email": user.email, "role": payload.role},
+    )
     return _member_public(member, user)
 
 
@@ -177,12 +195,36 @@ def update_member(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The workspace owner's role cannot be changed",
         )
+    if user_id == access.user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot change your own role",
+        )
+    if member.role == WorkspaceRole.ADMIN and access.role != WorkspaceRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the workspace owner can change an admin's role",
+        )
+    old_role = member.role.value
     member.role = WorkspaceRole(payload.role)
     db.commit()
     db.refresh(member)
     user = db.get(User, user_id)
     if user is None:  # Guaranteed by the foreign key; defensive only.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found")
+    record_event(
+        db,
+        workspace_id=access.workspace.id,
+        user_id=access.user.id,
+        event_type="workspace.member_role_updated",
+        outcome="allowed",
+        metadata={
+            "target_user_id": str(user.id),
+            "target_email": user.email,
+            "old_role": old_role,
+            "new_role": payload.role,
+        },
+    )
     return _member_public(member, user)
 
 
@@ -194,6 +236,25 @@ def remove_member(user_id: UUID, access: CanManageMembers, db: DbSession) -> Res
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The workspace owner cannot be removed",
         )
+    if user_id == access.user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot remove yourself from the workspace",
+        )
+    if member.role == WorkspaceRole.ADMIN and access.role != WorkspaceRole.OWNER:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the workspace owner can remove an admin",
+        )
+    target_role = member.role.value
     db.delete(member)
     db.commit()
+    record_event(
+        db,
+        workspace_id=access.workspace.id,
+        user_id=access.user.id,
+        event_type="workspace.member_removed",
+        outcome="allowed",
+        metadata={"target_user_id": str(user_id), "role": target_role},
+    )
     return Response(status_code=status.HTTP_204_NO_CONTENT)

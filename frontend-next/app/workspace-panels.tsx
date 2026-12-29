@@ -3,6 +3,15 @@
 import { useEffect, useState } from "react";
 import { api, Dataset } from "../lib/api";
 import { downloadCsv, downloadJson } from "../lib/export";
+import {
+  canDeleteWorkspace,
+  canManageMembers,
+  canModifyMember,
+  canReview,
+  canWrite,
+  normalizeRole,
+  ROLE_SUMMARY,
+} from "../lib/rbac";
 
 export function KnowledgePanel({
   datasets,
@@ -293,7 +302,17 @@ export function KnowledgePanel({
   );
 }
 
-export function ContentHubPanel({ token, workspaceId }: { token: string; workspaceId: string }) {
+export function ContentHubPanel({
+  token,
+  workspaceId,
+  role,
+}: {
+  token: string;
+  workspaceId: string;
+  role?: string;
+}) {
+  const allowWrite = canWrite(role);
+  const allowReview = canReview(role);
   const root = `/workspaces/${workspaceId}`;
   const [graph, setGraph] = useState<{
     nodes: Record<string, unknown>[];
@@ -346,9 +365,11 @@ export function ContentHubPanel({ token, workspaceId }: { token: string; workspa
             joins, and approve or reject relationships.
           </p>
         </div>
-        <button className="primary-button" onClick={discover}>
-          Discover relationships
-        </button>
+        {allowWrite && (
+          <button className="primary-button" onClick={discover}>
+            Discover relationships
+          </button>
+        )}
       </div>
       {status && <p className="success">{status}</p>}
       {error && <p className="error">{error}</p>}
@@ -378,20 +399,24 @@ export function ContentHubPanel({ token, workspaceId }: { token: string; workspa
                   {Number(rel.score ?? 0).toFixed(2)} · status: {String(rel.status)}
                 </small>
               </div>
-              <div className="provider-actions">
-                <button
-                  className="secondary-button"
-                  onClick={() => review(String(rel.id), "approve")}
-                >
-                  Approve
-                </button>
-                <button
-                  className="secondary-button"
-                  onClick={() => review(String(rel.id), "reject")}
-                >
-                  Reject
-                </button>
-              </div>
+              {allowReview ? (
+                <div className="provider-actions">
+                  <button
+                    className="secondary-button"
+                    onClick={() => review(String(rel.id), "approve")}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    className="secondary-button"
+                    onClick={() => review(String(rel.id), "reject")}
+                  >
+                    Reject
+                  </button>
+                </div>
+              ) : (
+                <span className="status">{String(rel.status)}</span>
+              )}
             </div>
           ))
         ) : (
@@ -410,7 +435,16 @@ type WorkflowStepDraft = {
   config: Record<string, unknown>;
 };
 
-export function WorkflowsPanel({ token, workspaceId }: { token: string; workspaceId: string }) {
+export function WorkflowsPanel({
+  token,
+  workspaceId,
+  role,
+}: {
+  token: string;
+  workspaceId: string;
+  role?: string;
+}) {
+  const allowWrite = canWrite(role);
   const root = `/workspaces/${workspaceId}/workflows`;
   const [items, setItems] = useState<
     {
@@ -524,8 +558,9 @@ export function WorkflowsPanel({ token, workspaceId }: { token: string; workspac
       {status && <p className="success">{status}</p>}
       {error && <p className="error">{error}</p>}
 
-      <section className="panel stack" style={{ gap: 12 }}>
-        <h3>Build workflow</h3>
+      {allowWrite ? (
+        <section className="panel stack" style={{ gap: 12 }}>
+          <h3>Build workflow</h3>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1.5fr", gap: 10 }}>
           <label>
             Workflow name
@@ -620,6 +655,12 @@ export function WorkflowsPanel({ token, workspaceId }: { token: string; workspac
           </button>
         </div>
       </section>
+      ) : (
+        <div className="warn-banner">
+          Read-only access (<b>viewer</b>). You can run existing workflows and inspect history, but
+          cannot create, schedule, or delete workflows.
+        </div>
+      )}
 
       <section className="panel stack" style={{ gap: 10 }}>
         <h3>Saved workflows</h3>
@@ -638,28 +679,32 @@ export function WorkflowsPanel({ token, workspaceId }: { token: string; workspac
                 </small>
               </div>
               <div className="row-actions">
-                <select
-                  style={{ width: 130, padding: "4px 6px", fontSize: 12 }}
-                  value={wf.schedule_interval_minutes ?? ""}
-                  onChange={(e) =>
-                    updateSchedule(wf.id, e.target.value ? Number(e.target.value) : null)
-                  }
-                >
-                  <option value="">Schedule: Off</option>
-                  <option value="60">Hourly</option>
-                  <option value="360">Every 6h</option>
-                  <option value="1440">Daily (nightly)</option>
-                  <option value="10080">Weekly</option>
-                </select>
+                {allowWrite && (
+                  <select
+                    style={{ width: 130, padding: "4px 6px", fontSize: 12 }}
+                    value={wf.schedule_interval_minutes ?? ""}
+                    onChange={(e) =>
+                      updateSchedule(wf.id, e.target.value ? Number(e.target.value) : null)
+                    }
+                  >
+                    <option value="">Schedule: Off</option>
+                    <option value="60">Hourly</option>
+                    <option value="360">Every 6h</option>
+                    <option value="1440">Daily (nightly)</option>
+                    <option value="10080">Weekly</option>
+                  </select>
+                )}
                 <button className="primary-button btn-sm" onClick={() => run(wf.id)}>
                   Run
                 </button>
                 <button className="secondary-button btn-sm" onClick={() => viewHistory(wf.id)}>
                   History
                 </button>
-                <button className="danger-button btn-sm" onClick={() => remove(wf.id)}>
-                  Delete
-                </button>
+                {allowWrite && (
+                  <button className="danger-button btn-sm" onClick={() => remove(wf.id)}>
+                    Delete
+                  </button>
+                )}
               </div>
             </div>
           ))
@@ -901,13 +946,32 @@ export function RunsPanel({ token, workspaceId }: { token: string; workspaceId: 
   );
 }
 
-export function SettingsPanel({ token, workspaceId }: { token: string; workspaceId: string }) {
+export function SettingsPanel({
+  token,
+  workspaceId,
+  workspaceName,
+  role,
+  currentUserId,
+  onWorkspacesChanged,
+}: {
+  token: string;
+  workspaceId: string;
+  workspaceName?: string;
+  role?: string;
+  currentUserId?: string;
+  onWorkspacesChanged?: () => void;
+}) {
   const root = `/workspaces/${workspaceId}/members`;
+  const activeRole = normalizeRole(role);
+  const allowManage = canManageMembers(role);
+  const allowDeleteWs = canDeleteWorkspace(role);
   const [members, setMembers] = useState<
     { user_id: string; email: string; full_name: string; role: string }[]
   >([]);
+  const [wsNameDraft, setWsNameDraft] = useState(workspaceName ?? "");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<"viewer" | "member" | "admin">("member");
+  const [busyUserId, setBusyUserId] = useState<string | null>(null);
   const [status, setStatus] = useState("");
   const [error, setError] = useState("");
 
@@ -916,8 +980,44 @@ export function SettingsPanel({ token, workspaceId }: { token: string; workspace
   }
 
   useEffect(() => {
+    setStatus("");
+    setError("");
+    setInviteEmail("");
+    setWsNameDraft(workspaceName ?? "");
     load().catch((e: Error) => setError(e.message));
-  }, [workspaceId, token]);
+  }, [workspaceId, token, workspaceName]);
+
+  async function renameWorkspace(e: React.FormEvent) {
+    e.preventDefault();
+    if (!wsNameDraft.trim()) return;
+    setError("");
+    setStatus("");
+    try {
+      await api(
+        `/workspaces/${workspaceId}`,
+        { method: "PATCH", body: JSON.stringify({ name: wsNameDraft.trim() }) },
+        token,
+      );
+      setStatus("Workspace renamed.");
+      onWorkspacesChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not rename workspace");
+    }
+  }
+
+  async function deleteWorkspace() {
+    if (!window.confirm(`Permanently delete workspace "${workspaceName ?? workspaceId}"? This cannot be undone.`)) {
+      return;
+    }
+    setError("");
+    setStatus("");
+    try {
+      await api(`/workspaces/${workspaceId}`, { method: "DELETE" }, token);
+      onWorkspacesChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete workspace");
+    }
+  }
 
   async function addMember(e: React.FormEvent) {
     e.preventDefault();
@@ -941,31 +1041,41 @@ export function SettingsPanel({ token, workspaceId }: { token: string; workspace
     }
   }
 
-  async function changeRole(userId: string, role: string) {
+  async function changeRole(userId: string, nextRole: string) {
+    setBusyUserId(userId);
     setError("");
     setStatus("");
     try {
       await api(
         `${root}/${userId}`,
-        { method: "PATCH", body: JSON.stringify({ role }) },
+        { method: "PATCH", body: JSON.stringify({ role: nextRole }) },
         token,
       );
-      setStatus(`Updated role to ${role}.`);
+      setStatus(`Updated role to ${nextRole}.`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Role update failed (admin+ required)");
+      setError(err instanceof Error ? err.message : "Role update failed");
+      await load().catch(() => undefined);
+    } finally {
+      setBusyUserId(null);
     }
   }
 
-  async function removeMember(userId: string) {
+  async function removeMember(userId: string, memberName: string) {
+    if (!window.confirm(`Remove ${memberName} from this workspace? Their access will be revoked immediately.`)) {
+      return;
+    }
+    setBusyUserId(userId);
     setError("");
     setStatus("");
     try {
       await api(`${root}/${userId}`, { method: "DELETE" }, token);
-      setStatus("Member removed.");
+      setStatus(`Removed ${memberName}. Access revoked immediately.`);
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Remove failed (admin+ required)");
+      setError(err instanceof Error ? err.message : "Remove failed");
+    } finally {
+      setBusyUserId(null);
     }
   }
 
@@ -973,80 +1083,143 @@ export function SettingsPanel({ token, workspaceId }: { token: string; workspace
     <div className="stack" style={{ gap: 18 }}>
       <div className="page-header" style={{ marginBottom: 4 }}>
         <div>
-          <p className="eyebrow">ACCESS</p>
+          <p className="eyebrow">ACCESS &amp; GOVERNANCE</p>
           <h1>Settings</h1>
-          <p className="muted">Workspace members and role-based access control (RBAC).</p>
+          <p className="muted">
+            Your active role in this workspace is <b>{activeRole}</b> — {ROLE_SUMMARY[activeRole]}
+          </p>
         </div>
+        <span className="status">{activeRole}</span>
       </div>
       {status && <div className="success-banner">{status}</div>}
       {error && <div className="error-banner">{error}</div>}
 
-      <section className="panel stack" style={{ gap: 12 }}>
-        <div>
-          <h3>Invite &amp; Assign Role</h3>
-          <p className="xs muted">
-            User must already have a MindWeave account. Owners and admins can assign{" "}
-            <code>viewer</code> (read-only), <code>member</code> (build &amp; run), or{" "}
-            <code>admin</code> (manage members, reviews &amp; audit).
-          </p>
+      {allowManage ? (
+        <section className="panel stack" style={{ gap: 12 }}>
+          <div>
+            <h3>Invite &amp; Assign Role</h3>
+            <p className="xs muted">
+              The teammate must register first. Once added, they switch into this workspace from
+              the top-left <b>WORKSPACE</b> menu and receive the assigned permissions immediately.
+            </p>
+          </div>
+          <form onSubmit={addMember} className="row-actions">
+            <input
+              type="email"
+              required
+              style={{ flex: "1 1 240px" }}
+              placeholder="teammate@company.com"
+              value={inviteEmail}
+              onChange={(e) => setInviteEmail(e.target.value)}
+            />
+            <select
+              style={{ width: 140 }}
+              value={inviteRole}
+              onChange={(e) => setInviteRole(e.target.value as "viewer" | "member" | "admin")}
+            >
+              <option value="viewer">viewer</option>
+              <option value="member">member</option>
+              <option value="admin">admin</option>
+            </select>
+            <button className="primary-button" type="submit">
+              Add Member
+            </button>
+          </form>
+        </section>
+      ) : (
+        <div className="warn-banner">
+          Only workspace <b>owners</b> and <b>admins</b> can invite members, change roles, or
+          rename the workspace.
         </div>
-        <form onSubmit={addMember} className="row-actions">
-          <input
-            type="email"
-            required
-            style={{ flex: "1 1 240px" }}
-            placeholder="teammate@company.com"
-            value={inviteEmail}
-            onChange={(e) => setInviteEmail(e.target.value)}
-          />
-          <select
-            style={{ width: 140 }}
-            value={inviteRole}
-            onChange={(e) => setInviteRole(e.target.value as "viewer" | "member" | "admin")}
-          >
-            <option value="viewer">viewer</option>
-            <option value="member">member</option>
-            <option value="admin">admin</option>
-          </select>
-          <button className="primary-button" type="submit">
-            Add Member
-          </button>
-        </form>
-      </section>
+      )}
 
       <section className="panel stack" style={{ gap: 6 }}>
         <h3>Members ({members.length})</h3>
-        {members.map((m) => (
-          <div className="source-row" key={m.user_id}>
-            <div>
-              <b>{m.full_name}</b>
-              <small>{m.email}</small>
-            </div>
-            {m.role === "owner" ? (
-              <span className="status">owner</span>
-            ) : (
-              <div className="row-actions">
-                <select
-                  style={{ width: 120, padding: "4px 8px", fontSize: 12 }}
-                  value={m.role}
-                  onChange={(e) => changeRole(m.user_id, e.target.value)}
-                >
-                  <option value="viewer">viewer</option>
-                  <option value="member">member</option>
-                  <option value="admin">admin</option>
-                </select>
-                <button
-                  type="button"
-                  className="danger-button btn-sm"
-                  onClick={() => removeMember(m.user_id)}
-                >
-                  Remove
-                </button>
+        {members.map((m) => {
+          const isSelf = Boolean(currentUserId && m.user_id === currentUserId);
+          const modifiable = canModifyMember(activeRole, currentUserId, m.role, m.user_id);
+          return (
+            <div className="source-row" key={m.user_id}>
+              <div>
+                <b>
+                  {m.full_name} {isSelf && <span className="xs muted">(you)</span>}
+                </b>
+                <small>{m.email}</small>
               </div>
-            )}
-          </div>
-        ))}
+              {modifiable ? (
+                <div className="row-actions">
+                  <select
+                    style={{ width: 120, padding: "4px 8px", fontSize: 12 }}
+                    disabled={busyUserId === m.user_id}
+                    value={m.role}
+                    onChange={(e) => changeRole(m.user_id, e.target.value)}
+                  >
+                    <option value="viewer">viewer</option>
+                    <option value="member">member</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="danger-button btn-sm"
+                    disabled={busyUserId === m.user_id}
+                    onClick={() => removeMember(m.user_id, m.full_name)}
+                  >
+                    {busyUserId === m.user_id ? "…" : "Remove"}
+                  </button>
+                </div>
+              ) : (
+                <span className="status">{m.role}</span>
+              )}
+            </div>
+          );
+        })}
       </section>
+
+      <section className="panel stack" style={{ gap: 10 }}>
+        <h3>Role Permission Matrix</h3>
+        <div className="table-wrap">
+          <table className="studio-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th>Viewer</th>
+                <th>Member</th>
+                <th>Admin</th>
+                <th>Owner</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr><td>Read datasets, chat, search RAG, run analytics</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Upload data, build indexes, deploy agents, run evals</td><td>—</td><td>✓</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Delete datasets, approve joins &amp; versions</td><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
+              <tr><td>View security audit logs &amp; clear workspace cache</td><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Manage viewer/member roles &amp; rename workspace</td><td>—</td><td>—</td><td>✓</td><td>✓</td></tr>
+              <tr><td>Manage admin roles &amp; delete workspace</td><td>—</td><td>—</td><td>—</td><td>✓</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {allowManage && (
+        <section className="panel stack" style={{ gap: 10 }}>
+          <h3>Workspace Administration</h3>
+          <form onSubmit={renameWorkspace} className="row-actions">
+            <input
+              style={{ flex: "1 1 240px" }}
+              value={wsNameDraft}
+              onChange={(e) => setWsNameDraft(e.target.value)}
+            />
+            <button type="submit" className="secondary-button">
+              Rename Workspace
+            </button>
+            {allowDeleteWs && (
+              <button type="button" className="danger-button" onClick={deleteWorkspace}>
+                Delete Workspace
+              </button>
+            )}
+          </form>
+        </section>
+      )}
     </div>
   );
 }

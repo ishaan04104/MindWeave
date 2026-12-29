@@ -2,6 +2,7 @@
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import { api, ApiError, Dataset, Workspace } from "../lib/api";
+import { canWrite } from "../lib/rbac";
 import { ChatPanel } from "./chat-panel";
 import { DeploymentsPanel, DeploymentType } from "./deployments-panel";
 import { EmbeddingStrategyPanel } from "./embedding-strategy-panel";
@@ -80,6 +81,11 @@ export default function HomePage() {
   const [workspaceLoading, setWorkspaceLoading] = useState(true);
   const [workspaceRetry, setWorkspaceRetry] = useState(0);
   const [workspaceId, setWorkspaceId] = useState("");
+  const [currentUser, setCurrentUser] = useState<{
+    id: string;
+    email: string;
+    full_name: string;
+  } | null>(null);
   const [datasets, setDatasets] = useState<Dataset[]>([]);
   const [docStatuses, setDocStatuses] = useState<
     Record<string, { status: string; chunk_count: number; rag_names: string[]; embedding_model: string | null }>
@@ -102,10 +108,14 @@ export default function HomePage() {
     let active = true;
     setWorkspaceLoading(true);
     setWorkspaceError("");
-    api<Workspace[]>("/workspaces", {}, token)
-      .then((items) => {
+    Promise.all([
+      api<Workspace[]>("/workspaces", {}, token),
+      api<{ id: string; email: string; full_name: string }>("/auth/me", {}, token).catch(() => null),
+    ])
+      .then(([items, me]) => {
         if (!active) return;
         setWorkspaces(items);
+        if (me) setCurrentUser(me);
         setWorkspaceId((current) =>
           items.some((item) => item.id === current) ? current : (items[0]?.id ?? ""),
         );
@@ -300,7 +310,7 @@ export default function HomePage() {
             <select value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
               {workspaces.map((item) => (
                 <option value={item.id} key={item.id}>
-                  {item.name}
+                  {item.name} ({item.role})
                 </option>
               ))}
             </select>
@@ -330,10 +340,21 @@ export default function HomePage() {
 
         <div className="sidebar-bottom">
           <div className="user-chip">
-            <span className="avatar">MW</span>
-            <div>
-              <b>{workspace?.role ?? "member"}</b>
-              <small>RBAC enforced</small>
+            <span className="avatar">
+              {(currentUser?.full_name || "MW")
+                .split(" ")
+                .map((p) => p[0])
+                .join("")
+                .slice(0, 2)
+                .toUpperCase()}
+            </span>
+            <div style={{ minWidth: 0 }}>
+              <b style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                {currentUser?.full_name ?? "Workspace user"}
+              </b>
+              <small style={{ textTransform: "uppercase", letterSpacing: "0.04em" }}>
+                role: {workspace?.role ?? "viewer"}
+              </small>
             </div>
           </div>
           <button
@@ -358,17 +379,20 @@ export default function HomePage() {
           </div>
           <div className="topbar-right">
             <span className="status-pill">
-              <span className="status-dot" /> Local-first ready
+              <span className="status-dot" />{" "}
+              {canWrite(workspace?.role) ? "Local-first ready" : "Read-only (viewer)"}
             </span>
-            <button
-              className="secondary-button btn-sm"
-              onClick={() => {
-                setLaunchType(undefined);
-                setPage("Deployments");
-              }}
-            >
-              + Deploy
-            </button>
+            {canWrite(workspace?.role) && (
+              <button
+                className="secondary-button btn-sm"
+                onClick={() => {
+                  setLaunchType(undefined);
+                  setPage("Deployments");
+                }}
+              >
+                + Deploy
+              </button>
+            )}
           </div>
         </header>
 
@@ -408,13 +432,15 @@ export default function HomePage() {
                       </p>
                     </div>
                     <div className="row-actions">
-                      <button
-                        className="secondary-button"
-                        disabled={demoBusy}
-                        onClick={seedFullDemo}
-                      >
-                        {demoBusy ? "Seeding suite…" : "Seed synthetic demo suite"}
-                      </button>
+                      {canWrite(workspace?.role) && (
+                        <button
+                          className="secondary-button"
+                          disabled={demoBusy}
+                          onClick={seedFullDemo}
+                        >
+                          {demoBusy ? "Seeding suite…" : "Seed synthetic demo suite"}
+                        </button>
+                      )}
                       <button className="primary-button" onClick={() => setPage("Chat")}>
                         Open Chat ✦
                       </button>
@@ -488,6 +514,7 @@ export default function HomePage() {
                   token={token}
                   workspaceId={workspaceId}
                   datasets={datasets}
+                  role={workspace?.role}
                   initialType={launchType}
                   initialMode={launchType ? "create" : "catalog"}
                 />
@@ -516,44 +543,53 @@ export default function HomePage() {
                       </p>
                     </div>
                   </div>
-                  <div className="upload-hero">
-                    <h3>One-click Synthetic Enterprise Suite</h3>
-                    <p className="small muted">
-                      Seeds Employee SQLite DB, Spend Analytics Excel, Word Policy Doc (.docx), PDF Handbook,
-                      Incident Runbook (.md), 4 linked CSVs, RAG Vector Index, 2 Workflows, 4 Deployments
-                      (RAG App, Agent, SQL Bot, Hybrid Copilot), and a Six-Way Benchmark.
-                    </p>
-                    <div className="row-actions">
-                      <button className="primary-button" disabled={demoBusy} onClick={seedFullDemo}>
-                        {demoBusy ? "Seeding…" : "Create / Refresh Synthetic Demo"}
-                      </button>
+                  {canWrite(workspace?.role) ? (
+                    <>
+                      <div className="upload-hero">
+                        <h3>One-click Synthetic Enterprise Suite</h3>
+                        <p className="small muted">
+                          Seeds Employee SQLite DB, Spend Analytics Excel, Word Policy Doc (.docx), PDF Handbook,
+                          Incident Runbook (.md), 4 linked CSVs, RAG Vector Index, 2 Workflows, 4 Deployments
+                          (RAG App, Agent, SQL Bot, Hybrid Copilot), and a Six-Way Benchmark.
+                        </p>
+                        <div className="row-actions">
+                          <button className="primary-button" disabled={demoBusy} onClick={seedFullDemo}>
+                            {demoBusy ? "Seeding…" : "Create / Refresh Synthetic Demo"}
+                          </button>
+                        </div>
+                        <p className="xs muted">
+                          Samples:{" "}
+                          {[
+                            "employee_directory.sqlite",
+                            "spend_analytics.xlsx",
+                            "company_policies.docx",
+                            "company_policies.pdf",
+                            "incident_runbook.md",
+                            "customers.csv",
+                            "orders.csv",
+                            "support_tickets.csv",
+                            "vendors.csv",
+                          ].map((filename) => (
+                            <a style={{ marginRight: 10 }} href={`/demo/${filename}`} download key={filename}>
+                              {filename}
+                            </a>
+                          ))}
+                        </p>
+                        {demoStatus && <div className="success-banner">{demoStatus}</div>}
+                        {demoError && <div className="error-banner">{demoError}</div>}
+                      </div>
+                      <SourceUpload
+                        token={token}
+                        workspaceId={workspaceId}
+                        refresh={() => refreshSummary(workspaceId, token)}
+                      />
+                    </>
+                  ) : (
+                    <div className="warn-banner">
+                      Read-only access (<b>viewer</b>). You can inspect and search existing data
+                      sources; contact a workspace admin to upload or modify data.
                     </div>
-                    <p className="xs muted">
-                      Samples:{" "}
-                      {[
-                        "employee_directory.sqlite",
-                        "spend_analytics.xlsx",
-                        "company_policies.docx",
-                        "company_policies.pdf",
-                        "incident_runbook.md",
-                        "customers.csv",
-                        "orders.csv",
-                        "support_tickets.csv",
-                        "vendors.csv",
-                      ].map((filename) => (
-                        <a style={{ marginRight: 10 }} href={`/demo/${filename}`} download key={filename}>
-                          {filename}
-                        </a>
-                      ))}
-                    </p>
-                    {demoStatus && <div className="success-banner">{demoStatus}</div>}
-                    {demoError && <div className="error-banner">{demoError}</div>}
-                  </div>
-                  <SourceUpload
-                    token={token}
-                    workspaceId={workspaceId}
-                    refresh={() => refreshSummary(workspaceId, token)}
-                  />
+                  )}
                   <div className="panel">
                     <div className="panel-heading">
                       <h3>Connected sources ({datasets.length})</h3>
@@ -603,15 +639,27 @@ export default function HomePage() {
               )}
 
               {page === "Relationships" && (
-                <ContentHubPanel token={token} workspaceId={workspaceId} />
+                <ContentHubPanel
+                  token={token}
+                  workspaceId={workspaceId}
+                  role={workspace?.role}
+                />
               )}
 
               {page === "Workflows" && (
-                <WorkflowsPanel token={token} workspaceId={workspaceId} />
+                <WorkflowsPanel
+                  token={token}
+                  workspaceId={workspaceId}
+                  role={workspace?.role}
+                />
               )}
 
               {page === "Evaluations & Safety" && (
-                <EvalSecurityPanel token={token} workspaceId={workspaceId} />
+                <EvalSecurityPanel
+                  token={token}
+                  workspaceId={workspaceId}
+                  role={workspace?.role}
+                />
               )}
 
               {page === "Runs & Audit" && (
@@ -623,7 +671,14 @@ export default function HomePage() {
               )}
 
               {page === "Settings" && (
-                <SettingsPanel token={token} workspaceId={workspaceId} />
+                <SettingsPanel
+                  token={token}
+                  workspaceId={workspaceId}
+                  workspaceName={workspace?.name ?? ""}
+                  role={workspace?.role}
+                  currentUserId={currentUser?.id}
+                  onWorkspacesChanged={() => setWorkspaceRetry((v) => v + 1)}
+                />
               )}
             </>
           )}
