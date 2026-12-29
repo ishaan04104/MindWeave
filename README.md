@@ -437,11 +437,15 @@ message. All user-supplied text is XML-escaped. The Streamlit UI embeds the SVG 
 offers it as a download.
 
 **Streamlit UI** (`frontend/app.py`, `make ui`): sign in/register, workspace selector, and tabs for
-Schema graph (metrics, SVG, rediscovery, table overview), Keys (approve candidates or build an
-ordered tuple, revoke), Relationships (status filter, masked evidence, join type + note, approve /
-reject), Join paths (source/target pickers and per-step plan) and Data & uploads (create datasets,
-upload versions, inspect tables/columns/review `needs_review` versions). It is a thin `httpx` client
-of the same public API and stores tokens only in Streamlit session state.
+Schema graph (metrics, SVG, rediscovery, table overview), Keys, Relationships, Join paths and Data
+& uploads. It now also exposes RAG search (local retrieval and citation viewer), Chat (citation-first
+local chat), Agents (policy-checked route planning), Analytics (validated Pandas/DuckDB plan
+execution) and Security (owner/admin audit events). It is a thin `httpx` client of the same public
+API and stores tokens only in Streamlit session state.
+
+The Chat and Agents tabs are intentionally honest about the current boundary: Phase 07/09 provides
+deterministic routing, retrieval and policy enforcement, but no Ollama, Groq or Google inference
+adapter is connected yet. The chat therefore returns local excerpts rather than generated answers.
 
 ---
 

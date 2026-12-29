@@ -1,8 +1,8 @@
-"""MindWeave's first UI (Phase 03): a small Streamlit front end for the API.
+"""MindWeave's local Streamlit front end for the API.
 
-Sign in, pick a workspace, inspect the rendered schema graph, approve keys,
-review proposed/ambiguous relationships and find approved join paths, and
-upload dataset versions. Everything runs locally on the 8 GB target machine.
+Sign in, pick a workspace, upload datasets, inspect relationships, run local
+retrieval, plan agent routes, execute validated analytics, and inspect security
+events. Everything runs locally on the 8 GB target machine.
 
 Run with ``make ui`` (or ``.venv/bin/streamlit run frontend/app.py``). The API
 base URL defaults to ``http://127.0.0.1:8000/api/v1`` and can be overridden
@@ -11,6 +11,7 @@ with ``MINDWEAVE_API_URL``.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 from contextlib import suppress
@@ -290,6 +291,7 @@ def _render_graph_tab(
     st.iframe(
         '<div style="width:100%;height:100%;overflow:auto">' + svg + "</div>",
         height=640,
+        alt="Interactive workspace schema graph",
     )
 
     if not graph["nodes"]:
@@ -906,6 +908,314 @@ def _render_data_tab(
 
 
 # ---------------------------------------------------------------------------
+# Retrieval, chat, agents, analytics and security tabs
+# ---------------------------------------------------------------------------
+
+
+def _render_rag_tab(client: ApiClient, workspace_id: str, datasets: list[dict[str, Any]]) -> None:
+    st.subheader("Local RAG search")
+    st.caption(
+        "Searches indexed text locally and returns permission-checked citations. "
+        "This is the deterministic retrieval layer; it does not call an LLM."
+    )
+    dataset_names = [dataset["name"] for dataset in datasets]
+    with st.form("retrieval_search_form"):
+        query = st.text_input(
+            "Question or search query",
+            placeholder="e.g. What does the incident report say about authentication?",
+        )
+        controls = st.columns([1.3, 1, 1])
+        strategy = controls[0].selectbox(
+            "Retrieval strategy",
+            ["auto", "exact_field", "bm25", "tfidf", "semantic", "hybrid", "rerank"],
+        )
+        top_k = controls[1].number_input("Results", min_value=1, max_value=20, value=5)
+        dataset = controls[2].selectbox("Dataset filter", ["All datasets", *dataset_names])
+        submitted = st.form_submit_button("Search", type="primary")
+
+    if submitted:
+        if not query.strip():
+            st.error("Enter a question or search query.")
+            return
+        payload: dict[str, Any] = {
+            "query": query,
+            "strategy": strategy,
+            "top_k": int(top_k),
+        }
+        if dataset != "All datasets":
+            payload["dataset"] = dataset
+        try:
+            st.session_state.rag_result = _api(
+                client,
+                "POST",
+                f"/workspaces/{workspace_id}/retrieval/search",
+                json=payload,
+            )
+        except ApiError as exc:
+            st.error(exc.detail)
+            return
+
+    result = st.session_state.get("rag_result")
+    if not result:
+        st.info("Upload a document or workbook, then run a search to see citations.")
+        return
+    advisor = result["advisor"]
+    metrics = st.columns(4)
+    metrics[0].metric("Strategy", result["strategy"])
+    metrics[1].metric("Citations", len(result["citations"]))
+    metrics[2].metric("Indexed chunks", result["total_chunks"])
+    metrics[3].metric("Collection", result["collection_version"])
+    st.info(f"{advisor['intent']}: {advisor['reason']}")
+    for citation in result["citations"]:
+        title = (
+            f"{citation['rank']}. {citation['dataset_name']} / "
+            f"{citation['table_name']} · score {citation['score']:.3f}"
+        )
+        with st.expander(title):
+            st.write(citation["excerpt"])
+            st.caption(
+                f"v{citation['source_version']} · {citation['column_name']} · "
+                f"row {citation['row_number']} · {citation['coverage']}"
+            )
+            if st.button(
+                "Open citation",
+                key=f"open_citation_{citation['citation_id']}",
+                icon=":material/open_in_new:",
+            ):
+                try:
+                    opened = _api(
+                        client,
+                        "GET",
+                        f"/workspaces/{workspace_id}/retrieval/citations/{citation['citation_id']}",
+                    )
+                except ApiError as exc:
+                    st.error(exc.detail)
+                else:
+                    st.write(opened["excerpt"])
+                    st.caption(f"Redacted: {opened['redacted']}")
+
+
+def _render_chat_tab(client: ApiClient, workspace_id: str) -> None:
+    st.subheader("Chat with your workspace")
+    st.caption(
+        "This local chat currently answers with deterministic retrieval excerpts and "
+        "citations. A model-backed conversational answer is not connected yet."
+    )
+    if st.button("Clear chat", icon=":material/delete_sweep:", key="clear_chat"):
+        st.session_state.chat_messages = []
+        st.rerun()
+    messages: list[dict[str, Any]] = st.session_state.setdefault("chat_messages", [])
+    for message in messages:
+        with st.chat_message(message["role"]):
+            st.markdown(message["content"])
+            if message.get("citations"):
+                with st.expander("Sources"):
+                    for citation in message["citations"]:
+                        st.caption(
+                            f"{citation['dataset_name']} / {citation['table_name']} · "
+                            f"{citation['excerpt']}"
+                        )
+
+    prompt = st.chat_input("Ask your workspace a question")
+    if not prompt:
+        return
+    messages.append({"role": "user", "content": prompt})
+    with st.chat_message("user"):
+        st.markdown(prompt)
+    with st.chat_message("assistant"):
+        with st.status("Searching workspace", type="compact") as status:
+            try:
+                route = _api(
+                    client,
+                    "POST",
+                    f"/workspaces/{workspace_id}/agents/route",
+                    json={
+                        "question": prompt,
+                        "intent": "auto",
+                        "sensitivity": "restricted",
+                        "local_only": True,
+                    },
+                )
+                search = _api(
+                    client,
+                    "POST",
+                    f"/workspaces/{workspace_id}/retrieval/search",
+                    json={"query": prompt, "strategy": "auto", "top_k": 5},
+                )
+            except ApiError as exc:
+                status.update(label="Search failed", state="error")
+                st.error(exc.detail)
+                messages.append({"role": "assistant", "content": f"Error: {exc.detail}"})
+                return
+            status.update(label=f"Local retrieval · {route['provider']}", state="complete")
+        citations = search["citations"]
+        if citations:
+            st.markdown(
+                "I found these relevant workspace excerpts. A model is not connected, "
+                "so this response is citation-first:"
+            )
+            for citation in citations:
+                st.markdown(f"- {citation['excerpt']}")
+            answer = "\n".join(f"- {citation['excerpt']}" for citation in citations)
+        else:
+            answer = "I could not find a matching excerpt in the indexed workspace text."
+            st.info(answer)
+        messages.append({"role": "assistant", "content": answer, "citations": citations})
+
+
+def _render_agents_tab(client: ApiClient, workspace_id: str) -> None:
+    st.subheader("Agent routing")
+    st.caption(
+        "Plan a safe route for an agent request. Provider adapters and model execution "
+        "are not connected yet."
+    )
+    with st.form("agent_route_form"):
+        question = st.text_area(
+            "Agent task",
+            placeholder="Summarize the latest incident reports and identify recurring causes.",
+        )
+        controls = st.columns(3)
+        intent = controls[0].selectbox(
+            "Intent", ["auto", "retrieval", "analytics", "summarization"]
+        )
+        sensitivity = controls[1].selectbox(
+            "Data sensitivity", ["restricted", "sensitive", "internal", "public"]
+        )
+        mode = controls[2].selectbox("Routing mode", ["auto", "manual"])
+        manual_provider = None
+        if mode == "manual":
+            manual_provider = st.selectbox(
+                "Provider", ["deterministic", "ollama", "groq", "google"]
+            )
+        local_only = st.checkbox("Local-only execution", value=True)
+        submitted = st.form_submit_button("Plan route", type="primary")
+
+    if submitted:
+        payload: dict[str, Any] = {
+            "question": question,
+            "intent": intent,
+            "sensitivity": sensitivity,
+            "mode": mode,
+            "local_only": local_only,
+        }
+        if manual_provider:
+            payload["provider"] = manual_provider
+        try:
+            st.session_state.agent_route = _api(
+                client,
+                "POST",
+                f"/workspaces/{workspace_id}/agents/route",
+                json=payload,
+            )
+        except ApiError as exc:
+            st.error(exc.detail)
+            return
+
+    route = st.session_state.get("agent_route")
+    if not route:
+        st.info("Describe a task above to plan a policy-checked route.")
+        return
+    st.success(f"Route planned: {route['provider']} ({route['complexity']})")
+    st.write(route["reason"])
+    st.json(
+        {
+            "provider": route["provider"],
+            "model": route["model"],
+            "remote_allowed": route["remote_allowed"],
+            "fallback_providers": route["fallback_providers"],
+            "retry_budget": route["retry_budget"],
+            "fallback_budget": route["fallback_budget"],
+        }
+    )
+
+
+def _render_analytics_tab(client: ApiClient, workspace_id: str) -> None:
+    st.subheader("Analytics")
+    st.caption("Execute a strict, allowlisted JSON plan. No Python or arbitrary SQL is accepted.")
+    example = {
+        "engine": "pandas",
+        "dataset": "your_dataset",
+        "source": "your_table",
+        "steps": [
+            {
+                "op": "group_by",
+                "keys": ["department"],
+                "metrics": [{"fn": "mean", "col": "salary", "as": "average_salary"}],
+            },
+            {"op": "sort", "by": ["average_salary"], "ascending": [False]},
+            {"op": "limit", "rows": 20},
+        ],
+    }
+    plan_text = st.text_area(
+        "Analytics plan JSON",
+        value=json.dumps(example, indent=2),
+        height=280,
+        help="Use the profiled dataset and table names shown in Data & uploads.",
+    )
+    execute_sql = st.checkbox("Also run read-only DuckDB parity check", value=True)
+    if st.button("Execute plan", type="primary", key="execute_plan"):
+        try:
+            plan = json.loads(plan_text)
+            endpoint = "execute-sql" if execute_sql else "execute"
+            st.session_state.analytics_result = _api(
+                client,
+                "POST",
+                f"/workspaces/{workspace_id}/analytics/{endpoint}",
+                json=plan,
+            )
+        except json.JSONDecodeError as exc:
+            st.error(f"Invalid JSON: {exc}")
+            return
+        except ApiError as exc:
+            st.error(exc.detail)
+            return
+
+    result = st.session_state.get("analytics_result")
+    if not result:
+        return
+    st.success(f"Executed with {result['engine']}: {result['row_count']} row(s)")
+    if "parity" in result:
+        st.write(f"SQL parity match: {result['parity']['matches']}")
+    if result["rows"]:
+        st.dataframe(result["rows"], hide_index=True)
+    if result.get("sql"):
+        with st.expander("Generated read-only SQL"):
+            st.code(result["sql"], language="sql")
+
+
+def _render_security_tab(client: ApiClient, workspace_id: str, can_review: bool) -> None:
+    st.subheader("Security audit")
+    if not can_review:
+        st.warning("Only workspace owners and admins can view security audit events.")
+        return
+    try:
+        events = _api(
+            client,
+            "GET",
+            f"/workspaces/{workspace_id}/security/events",
+            params={"limit": 100},
+        )
+    except ApiError as exc:
+        st.error(exc.detail)
+        return
+    if not events:
+        st.info("No security events recorded yet.")
+        return
+    st.dataframe(
+        [
+            {
+                "Created": event["created_at"],
+                "Event": event["event_type"],
+                "Outcome": event["outcome"],
+                "Metadata": json.dumps(event["metadata"], sort_keys=True),
+            }
+            for event in events
+        ],
+        hide_index=True,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -959,6 +1269,10 @@ def main() -> None:
             "path_target",
             "path_plan",
             "key_builder",
+            "rag_result",
+            "agent_route",
+            "analytics_result",
+            "chat_messages",
         ):
             st.session_state.pop(key, None)
 
@@ -968,8 +1282,8 @@ def main() -> None:
 
     st.title(workspace["name"])
     st.caption(
-        f"Signed in as {workspace['role']}. Phase 03: schema graph, approved keys, "
-        "join review and approved-path planning."
+        f"Signed in as {workspace['role']}. Upload data, search it locally, "
+        "plan agents, run analytics, or start a citation-first chat."
     )
     try:
         graph = _api(client, "GET", f"/workspaces/{workspace_id}/schema-graph")
@@ -977,8 +1291,30 @@ def main() -> None:
         st.error(exc.detail)
         return
 
-    graph_tab, keys_tab, relationships_tab, paths_tab, data_tab = st.tabs(
-        ["Schema graph", "Keys", "Relationships", "Join paths", "Data & uploads"]
+    (
+        graph_tab,
+        keys_tab,
+        relationships_tab,
+        paths_tab,
+        data_tab,
+        rag_tab,
+        chat_tab,
+        agents_tab,
+        analytics_tab,
+        security_tab,
+    ) = st.tabs(
+        [
+            "Schema graph",
+            "Keys",
+            "Relationships",
+            "Join paths",
+            "Data & uploads",
+            "RAG search",
+            "Chat",
+            "Agents",
+            "Analytics",
+            "Security",
+        ]
     )
     with graph_tab:
         _render_graph_tab(client, workspace_id, graph, can_write)
@@ -990,6 +1326,21 @@ def main() -> None:
         _render_paths_tab(client, workspace_id, graph)
     with data_tab:
         _render_data_tab(client, workspace_id, can_review, can_write)
+    with rag_tab:
+        try:
+            datasets = _api(client, "GET", f"/workspaces/{workspace_id}/datasets")
+        except ApiError as exc:
+            st.error(exc.detail)
+        else:
+            _render_rag_tab(client, workspace_id, datasets)
+    with chat_tab:
+        _render_chat_tab(client, workspace_id)
+    with agents_tab:
+        _render_agents_tab(client, workspace_id)
+    with analytics_tab:
+        _render_analytics_tab(client, workspace_id)
+    with security_tab:
+        _render_security_tab(client, workspace_id, can_review)
 
 
 if __name__ == "__main__":
