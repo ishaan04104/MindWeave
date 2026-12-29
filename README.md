@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 03 — Relationships** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 04 — Analytics** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -14,7 +14,7 @@ Current status: **Phase 03 — Relationships** is complete (see [Phase roadmap](
 | 01 | Foundation: FastAPI, authentication, PostgreSQL, Docker artifacts. Two workspaces cannot see each other's datasets. | ✅ Complete |
 | 02 | Ingestion: parse a workbook and a PDF; lineage, types, permissions, rejected rows | ✅ Complete |
 | 03 | Relationships: schema graph, approve a key, reject an ambiguous join | ✅ Complete |
-| 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ⏳ Next |
+| 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ✅ Complete |
 | 05 | SQL: same plan against a read-only database, prove result parity | Planned |
 | 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | Planned |
 | 07 | Agents: LangGraph, MCP and provider routing with failure handling | Planned |
@@ -34,9 +34,13 @@ types, permissions and rejected rows — see `tests/integration/test_ingestion.p
 ambiguous join — see `tests/integration/test_relationships.py` and the Streamlit UI in
 `frontend/app.py`.
 
+**Phase 04 exit condition (verified by tests):** execute the page-7 JSON plan through an allowlisted
+Pandas registry and verify the expected Engineering/Operations result — see
+`tests/integration/test_analytics.py`.
+
 ---
 
-## Architecture (Phase 03)
+## Architecture (Phase 04)
 
 ```
 Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
@@ -44,7 +48,7 @@ Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
         └──────────────────┬────────────────────────────┘
                            ▼
 FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  PostgreSQL 16 (+ pgvector)
-   auth · workspaces · datasets · versions · relationships        var/pgdata (local cluster)
+   auth · workspaces · datasets · versions · relationships · analytics    var/pgdata
    · keys · schema graph · join paths · health
         │
         ├──  Ingestion pipeline (mindweave/ingestion, in-process, local-only)
@@ -52,18 +56,21 @@ FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  Postgr
         │      XLSX (openpyxl) · CSV (csv) · PDF (PyMuPDF) → typed Parquet (PyArrow)
         │      var/storage/{uploads,parquet,rejected}/<workspace>/<dataset>/v<n>/
         │
-        ├──  Relationship discovery + planning (mindweave/ingestion/relationships.py)
-        │      candidate joins from profiles & Parquet values → approval → NetworkX paths
-        │      pure-Python SVG schema graph (mindweave/ingestion/graph_render.py)
-        │
-        └──  Redis 8 (health check today; cache from Phase 08)
+         ├──  Relationship discovery + planning (mindweave/ingestion/relationships.py)
+         │      candidate joins from profiles & Parquet values → approval → NetworkX paths
+         │      pure-Python SVG schema graph (mindweave/ingestion/graph_render.py)
+         │
+         ├──  Analytics (mindweave/analytics + mindweave/backend/analytics)
+         │      strict plan → schema/permission validation → fixed Pandas registry → result contract
+         │
+         └──  Redis 8 (health check today; cache from Phase 08)
 ```
 
 - **Package layout** follows the guide: `mindweave/backend` (API, auth, config, schemas, ORM models),
   `mindweave/security` (access control), `mindweave/ingestion` (parsers, profiling, local
   sensitive-column classification, Parquet writer, storage layout, relationship discovery and
-  graph rendering), plus placeholder packages for `analytics`, `retrieval`, `gateway`, `agents`,
-  `services`, `ml`, `evaluation`. The Streamlit client lives in `frontend/`.
+  graph rendering), plus the strict allowlisted `analytics` package. The Streamlit client lives in
+  `frontend/`.
 - **Trust boundaries** are enforced in application code: every request verifies the session,
   every workspace route re-checks membership and role, and every dataset query is scoped by
   `workspace_id`. Non-members receive `404` so workspace existence is not disclosed.
@@ -166,6 +173,11 @@ variables win). All keys use the `MINDWEAVE_` prefix — see `.env.example`.
 | `MINDWEAVE_MAX_ROWS_PER_TABLE` | `50000` | 1–10,000,000 (sheet / CSV rows) |
 | `MINDWEAVE_MAX_COLUMNS_PER_TABLE` | `200` | 1–2,000 |
 | `MINDWEAVE_MAX_PDF_PAGES` | `500` | 1–10,000 |
+| `MINDWEAVE_ANALYTICS_MAX_INPUT_ROWS` | `100000` | Input-row bound |
+| `MINDWEAVE_ANALYTICS_MAX_INTERMEDIATE_ROWS` | `250000` | Join/intermediate-row bound |
+| `MINDWEAVE_ANALYTICS_MAX_RESULT_ROWS` | `100000` | Inline result-row bound |
+| `MINDWEAVE_ANALYTICS_MAX_MEMORY_MB` | `512` | Per-frame Pandas memory bound |
+| `MINDWEAVE_ANALYTICS_MAX_STEPS` | `20` | Maximum operations in one plan |
 
 `.env` is created by `make setup` with a generated secret and is git-ignored; add any overrides
 there or export them in the shell.
@@ -205,6 +217,7 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `GET` | `/workspaces/{workspace_id}/join-paths?source_table_id=&target_table_id=` | member | Plan approved join paths with NetworkX (`resolved` / `ambiguous` / `none` / `rejected`) |
 | `POST` / `GET` | `/workspaces/{workspace_id}/keys` | admin+ / member | Approve an ordered key tuple (`{"table_id", "columns"}`) / list approved keys |
 | `DELETE` | `/workspaces/{workspace_id}/keys/{key_id}` | admin+ | Revoke an approved key |
+| `POST` | `/workspaces/{workspace_id}/analytics/execute` | member | Execute a strict, bounded Pandas plan against the active schema |
 
 **Roles and permissions**
 
@@ -215,6 +228,10 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | Delete datasets, review versions, approve/revoke keys and relationships | ✅ | ✅ | — | — |
 | Update workspace, manage members | ✅ | ✅ | — | — |
 | Delete workspace | ✅ | — | — | — |
+
+Analytics execution uses `datasets:read`; it does not grant access to inactive versions, rejected
+relationships or another workspace. The plan cannot choose a user, role, credential, engine other
+than Pandas, or arbitrary Python.
 
 The owner role belongs to the creator and can never be granted, changed or removed via the API.
 Revoking a membership or changing a role takes effect on the very next request.
@@ -435,8 +452,9 @@ make check         # all of the above
   sensitive/review gate, upload validation/limits, permissions and storage cleanup) and
   relationships (auto-discovery on upload, graph JSON + SVG, composite/single keys, ambiguous
   review, rejection/re-approval, path planning, supersession, permissions, workspace isolation and
-  cascade cleanup). `test_models_match_migrations` keeps ORM models and the migration history in
-  sync.
+  cascade cleanup). Analytics tests cover strict plan validation, null/decimal semantics, the
+  page-7 expected result, unapproved-relationship rejection and unknown-field rejection.
+  `test_models_match_migrations` keeps ORM models and the migration history in sync.
 - **CI** (`.github/workflows/ci.yml`): GitHub Actions runs Ruff, strict mypy, `alembic upgrade
   head` + `alembic check`, and pytest against `pgvector/pgvector:pg16` + `redis:7-alpine`
   service containers.
@@ -459,6 +477,26 @@ make compose-down
 ```
 
 ---
+
+## Analytics plans and Pandas execution (Phase 04)
+
+`POST /workspaces/{workspace_id}/analytics/execute` accepts the page-7 JSON plan directly. Its
+Pydantic discriminated union is keyed by `op`, rejects unknown fields and unsupported operations,
+and validates metric aliases, field lists, comparison values and sort-array lengths. The supported
+operations are `join`, `group_by`, `filter`, `sort`, `limit` and `select`; aggregate functions are
+fixed registry entries (`sum`, `mean`, `min`, `max`, `count`, `nunique`, `median`, `std`, `var`).
+
+Joins require an approved active relationship and matching cardinality. Source and target null join
+keys are rejected because Pandas otherwise matches nulls unlike ordinary SQL equality. Each step
+revalidates its columns and types. The response contains a generated `result_id`, active source
+version, relationship ids, typed result columns, sanitised rows, chart metadata, duration and
+`join_stats` with input/output/unmatched rows. Decimal output uses canonical strings to preserve
+financial precision; fractional results use six decimal places with `ROUND_HALF_UP`.
+
+Execution is bounded for the 8 GB profile by input rows, intermediate/result rows, plan steps and
+Pandas memory. Exceeding a bound returns `413`; schema and operation violations return `422`;
+stored-data or cardinality violations return `409`. No `eval`, `exec`, arbitrary dataframe
+expressions or model-generated Python are executed.
 
 ## Current limitations (by design)
 
@@ -484,6 +522,10 @@ make compose-down
   relationships are not considered. Planning is bounded to 8 hops and 5 reported paths.
 - Raw-value previews of table rows are still not exposed by the API; evidence exposes counts and
   masked examples only.
+- Analytics currently executes synchronously in the API request and returns rows inline. A result
+  store, downloadable exports, Plotly rendering and asynchronous jobs are future work.
+- Phase 04 supports the page-7 Pandas operation subset only. SQL parity, read-only database
+  compilation and cross-engine reconciliation are Phase 05.
 - No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
 - Redis is only used by the health check until the cache lands in Phase 08.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
@@ -494,11 +536,13 @@ make compose-down
 mindweave/
   backend/        FastAPI app, config, database, ORM models, auth, workspaces, datasets, versions, schemas
     relationships/ schema graph, keys, discovery/review and join-path service + router
+    analytics/    bounded Pandas execution service + API router
     migrations/   Alembic environment and versions
   security/       workspace access control (roles → permissions)
   ingestion/      XLSX/CSV/PDF parsers, profiling, sensitivity rules, Parquet writer, storage layout,
                   relationship discovery/planning (relationships.py) and SVG rendering (graph_render.py)
-  analytics/ retrieval/ gateway/ agents/ services/ ml/ evaluation/   (later phases)
+  analytics/      strict plan models, allowlisted Pandas registry, rounding and errors
+  retrieval/ gateway/ agents/ services/ ml/ evaluation/   (later phases)
 frontend/         Streamlit UI (app.py)
 scripts/          db.sh (PostgreSQL), redis.sh, build-redis.sh
 tests/            unit/ and integration/
@@ -507,7 +551,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 04 — Analytics
+## Next: Phase 05 — SQL parity
 
-Execute the guide's page-7 JSON plan through an allowlisted Pandas registry against typed Parquet
-tables, with typed parameters, row/column limits and no arbitrary code execution.
+Compile the same validated analytics plan into a read-only SQL target, enforce database-side
+limits and prove that Pandas and SQL return the same names, values and ordering.

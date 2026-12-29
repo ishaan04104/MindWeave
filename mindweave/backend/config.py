@@ -53,6 +53,13 @@ class Settings(BaseSettings):
     max_columns_per_table: int = Field(default=200, ge=1, le=2000)
     max_pdf_pages: int = Field(default=500, ge=1, le=10_000)
 
+    # Analytics (Phase 04). These bounds keep a local 8 GB profile predictable.
+    analytics_max_input_rows: int = Field(default=100_000, ge=1_000, le=1_000_000)
+    analytics_max_intermediate_rows: int = Field(default=250_000, ge=1_000, le=2_000_000)
+    analytics_max_result_rows: int = Field(default=100_000, ge=1_000, le=1_000_000)
+    analytics_max_memory_mb: int = Field(default=512, ge=64, le=4096)
+    analytics_max_steps: int = Field(default=20, ge=1, le=50)
+
     # Streamlit (8501) for the first UI; Vite/React dev server (5173) later.
     cors_origins: list[str] = Field(
         default_factory=lambda: [
