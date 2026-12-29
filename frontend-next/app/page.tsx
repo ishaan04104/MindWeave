@@ -41,7 +41,9 @@ const icons: Record<Page, string> = {
 export default function Page() {
   const [token, setToken] = useState<string | null>(null);
   const [email, setEmail] = useState("");
+  const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authError, setAuthError] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
@@ -81,10 +83,17 @@ export default function Page() {
     event.preventDefault();
     setAuthError("");
     try {
-      const result = await api<{ access_token: string }>("/auth/login", {
-        method: "POST",
-        body: JSON.stringify({ email, password }),
-      });
+      const result = await api<{ access_token: string }>(
+        authMode === "signin" ? "/auth/login" : "/auth/register",
+        {
+          method: "POST",
+          body: JSON.stringify(
+            authMode === "signin"
+              ? { email, password }
+              : { email, password, full_name: fullName },
+          ),
+        },
+      );
       window.localStorage.setItem("mindweave_access_token", result.access_token);
       setToken(result.access_token);
     } catch (error) {
@@ -119,11 +128,58 @@ export default function Page() {
             MindWeave brings documents, data, relationships, and agents into one
             reviewable workspace.
           </p>
+          <div className="auth-toggle">
+            <button
+              className={authMode === "signin" ? "selected" : ""}
+              onClick={() => setAuthMode("signin")}
+              type="button"
+            >
+              Sign in
+            </button>
+            <button
+              className={authMode === "signup" ? "selected" : ""}
+              onClick={() => setAuthMode("signup")}
+              type="button"
+            >
+              Create account
+            </button>
+          </div>
           <form onSubmit={login} className="stack">
-            <label>Email<input value={email} onChange={(event) => setEmail(event.target.value)} type="email" required /></label>
-            <label>Password<input value={password} onChange={(event) => setPassword(event.target.value)} type="password" required /></label>
+            {authMode === "signup" && (
+              <label>
+                Full name
+                <input
+                  value={fullName}
+                  onChange={(event) => setFullName(event.target.value)}
+                  autoComplete="name"
+                  required
+                />
+              </label>
+            )}
+            <label>
+              Email
+              <input
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                type="email"
+                autoComplete="email"
+                required
+              />
+            </label>
+            <label>
+              Password
+              <input
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                type="password"
+                autoComplete={authMode === "signin" ? "current-password" : "new-password"}
+                required
+              />
+            </label>
             {authError && <p className="error">{authError}</p>}
-            <button className="primary-button" type="submit">Sign in</button>
+            <button className="primary-button" type="submit">
+              {authMode === "signin" ? "Sign in" : "Create account"}
+            </button>
           </form>
         </section>
       </main>
