@@ -57,6 +57,26 @@ class ResultReferenceStatus(enum.StrEnum):
     INVALIDATED = "invalidated"
 
 
+class SecurityEvent(Base):
+    """Sanitised audit event; raw model/user payloads never belong here."""
+
+    __tablename__ = "security_events"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    event_type: Mapped[str] = mapped_column(String(80), index=True)
+    outcome: Mapped[str] = mapped_column(String(30))
+    event_metadata: Mapped[dict[str, Any]] = mapped_column("metadata", JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
 class DatasetStatus(enum.StrEnum):
     REGISTERED = "registered"
     PROCESSING = "processing"
@@ -536,6 +556,7 @@ __all__ = [
     "ResultReference",
     "ResultReferenceStatus",
     "RetrievalCitation",
+    "SecurityEvent",
     "TableKey",
     "TableRelationship",
     "ThreadMessageRole",

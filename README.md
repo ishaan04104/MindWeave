@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 08 — Memory** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 09 — Security** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -19,7 +19,7 @@ Current status: **Phase 08 — Memory** is complete (see [Phase roadmap](#phase-
 | 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | ✅ Complete |
 | 07 | Agents: LangGraph, MCP and provider routing with failure handling | ✅ Complete |
 | 08 | Memory: resume threads, invalidate outdated results, cache isolation | ✅ Complete |
-| 09 | Security: redaction, permissions and model-boundary tests | Planned |
+| 09 | Security: redaction, permissions and model-boundary tests | ✅ Complete |
 | 10 | Evaluation: regression fixtures and sanitised trace dashboard | Planned |
 | 11 | Prediction: baseline model on a leakage-checked split | Planned |
 | 12 | Release: staging deploy, rollback test, reproducible demo | Planned |
@@ -53,9 +53,13 @@ see `tests/unit/test_agents.py` and `tests/integration/test_agents.py`.
 **Phase 08 exit condition (verified by tests):** resume a scoped thread and invalidate its result
 reference after a source version changes — see `tests/integration/test_memory.py`.
 
+**Phase 09 exit condition (verified by tests):** redact common identifiers, block restricted data
+from remote model boundaries, and restrict audit events to admin users — see
+`tests/unit/test_security.py` and `tests/integration/test_security.py`.
+
 ---
 
-## Architecture (Phase 08)
+## Architecture (Phase 09)
 
 ```
 Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
@@ -90,7 +94,7 @@ FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  Postgr
          ├──  Memory (mindweave/backend/memory)
          │      owner-scoped threads → messages/result references → source-version invalidation
          │
-         └──  Redis 8 (health check today; cache from Phase 08)
+          └──  Security boundary + Redis 8 (redaction/audit; health check today)
 ```
 
 - **Package layout** follows the guide: `mindweave/backend` (API, auth, config, schemas, ORM models),
@@ -261,6 +265,7 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `POST` | `/workspaces/{workspace_id}/threads/{thread_id}/messages` | thread owner | Append a bounded local message |
 | `POST` | `/workspaces/{workspace_id}/threads/{thread_id}/results` | thread owner | Store an opaque result reference with source versions |
 | `GET` | `/workspaces/{workspace_id}/threads/results/{result_id}` | thread owner | Read a result reference and valid/invalidated status |
+| `GET` | `/workspaces/{workspace_id}/security/events` | admin+ | Read sanitised workspace security audit events |
 
 **Roles and permissions**
 
@@ -449,6 +454,7 @@ Migrations:
 - `mindweave/backend/migrations/versions/20261229_0bd63c906dc9_schema_keys_and_relationships.py`
 - `mindweave/backend/migrations/versions/20261229_6a1f2e3d4c5b_retrieval_citations.py`
 - `mindweave/backend/migrations/versions/20261229_7b2c3d4e5f6a_memory_threads_and_results.py`
+- `mindweave/backend/migrations/versions/20261229_8c3d4e5f6a7b_security_events.py`
 
 | Table | Purpose |
 |---|---|
@@ -466,6 +472,7 @@ Migrations:
 | `conversation_threads` | owner-scoped resumable thread metadata |
 | `conversation_messages` | bounded local user/assistant/system/tool messages attached to a thread |
 | `result_references` | opaque result payload and source-version coordinates with valid/invalidated status and reason |
+| `security_events` | sanitised workspace audit events; metadata is redacted before persistence |
 
 All enum-like columns are `VARCHAR` + named `CHECK` constraints (no PostgreSQL enum types), so
 adding values is a simple constraint change. `alembic check` must stay clean.
@@ -611,6 +618,19 @@ There is intentionally no shared result cache yet. Owner and workspace predicate
 every thread/result read, so two users cannot reopen each other's references. Redis remains
 available for a future cache phase, but no cache key can bypass these database checks.
 
+## Security boundaries and audit events (Phase 09)
+
+`mindweave/security/redaction.py` provides deterministic recursive redaction for emails, payment
+cards, phone numbers, bearer tokens, API-key-like secrets and SSNs. Redaction is applied before
+security metadata is persisted. `mindweave/security/policy.py` is the model boundary: restricted
+and sensitive content cannot cross to remote providers, local-only requests cannot select remote
+providers, and sensitive local payloads are fully redacted.
+
+Security audit events are workspace-scoped, sanitised and available only to owners/admins through
+`/security/events`. The route records provider-routing decisions without storing questions or raw
+model payloads. Existing workspace and tool permission checks remain server-side and are
+re-evaluated per request.
+
 ## Current limitations (by design)
 
 - Ingestion runs **synchronously inside the upload request** (appropriate for the local
@@ -648,7 +668,7 @@ available for a future cache phase, but no cache key can bypass these database c
   credentials/models and security tests are configured.
 - Phase 08 stores resumable state in PostgreSQL but does not yet cache completed results, resume
   across a distributed worker, or implement conversational summarisation.
-- No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
+- Login/refresh rate limiting and distributed abuse controls remain future hardening work.
 - Redis is only used by the health check until a later cache phase.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
 
@@ -677,7 +697,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 09 — Security
+## Next: Phase 10 — Evaluation
 
-Extend redaction, permissions and model-boundary tests across every tool, result, citation and
-provider route.
+Add frozen regression fixtures, sanitised traces and quality dashboards without exposing raw
+workspace content.

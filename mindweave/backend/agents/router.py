@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from mindweave.agents.orchestrator import route_state
 from mindweave.backend.auth.dependencies import DbSession
 from mindweave.backend.schemas.agents import AgentRouteRequest, AgentRouteResponse
+from mindweave.backend.security.service import record_event
 from mindweave.gateway.models import RouteRequest
 from mindweave.gateway.router import RoutingError
 from mindweave.security.access import Permission, WorkspaceAccess, require_permission
@@ -26,7 +27,6 @@ def route_agent(
     db: DbSession,
 ) -> AgentRouteResponse:
     """Choose an eligible provider without invoking a model or external service."""
-    del db
     if workspace_id != access.workspace.id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Workspace not found")
     intent = (
@@ -52,6 +52,18 @@ def route_agent(
                 expected_context_tokens=request.expected_context_tokens,
                 local_only=request.local_only,
             ),
+        )
+        record_event(
+            db,
+            workspace_id=access.workspace.id,
+            user_id=access.user.id,
+            event_type="agent.route",
+            outcome="allowed",
+            metadata={
+                "intent": state.intent,
+                "provider": state.route.provider.kind.value,
+                "sensitivity": request.sensitivity.value,
+            },
         )
     except RoutingError as exc:
         raise HTTPException(
