@@ -163,6 +163,11 @@ def chat(
     settings: AppSettings,
 ) -> ChatResponse:
     provider = request.provider or ProviderKind.OLLAMA
+    if request.local_only and provider is not ProviderKind.OLLAMA:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Local-only chat can only use Ollama",
+        )
     credential = _credential(db, access.workspace.id, access.user.id, provider)
     try:
         _spec, base_url, model, api_key = resolve_config(

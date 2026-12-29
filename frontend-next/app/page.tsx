@@ -142,7 +142,7 @@ export default function Page() {
             message: question,
             thread_id: threadId,
             provider: chatProvider,
-            local_only: true,
+            local_only: chatProvider === "ollama",
             include_context: true,
           }),
         },
