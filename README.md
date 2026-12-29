@@ -4,7 +4,7 @@
 
 MindWeave lets teams connect PDFs, Word documents, Markdown runbooks, Excel workbooks, CSVs, and SQLite databases—then chat with them, deploy standalone AI assistants, verify every number against SQL, run automated quality evaluations, and enforce safety guardrails before every model call.
 
-> For a deep dive into the system design, algorithms, security model, and launch instructions, see [`docs/MindWeave-Technical-and-Theoretical-Documentation.pdf`](docs/MindWeave-Technical-and-Theoretical-Documentation.pdf).
+> For a deep dive into the system design, algorithms, security model, and launch instructions, see [`docs/MindWeave-Documentation.pdf`](docs/MindWeave-Documentation.pdf).
 
 ---
 
@@ -175,7 +175,7 @@ MindWeave/
 │   └── ml/             # Baseline tabular predictor
 ├── frontend-next/      # Next.js 15 Studio UI
 ├── deployment/         # Dockerfile, docker-compose, Prometheus config
-├── docs/               # Technical & Theoretical Documentation PDF
+├── docs/               # MindWeave documentation PDF
 ├── examples/           # Synthetic enterprise demo files
 ├── scripts/            # Demo data generator
 └── tests/              # Unit & PostgreSQL integration tests
