@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mindweave"
-version = "0.1.0"
+version = "0.2.0"
 description = "MindWeave - a conversational platform for documents, spreadsheets and databases"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,6 +20,11 @@ dependencies = [
     "pyjwt>=2.9,<3.0",
     "argon2-cffi>=23.1,<26.0",
     "redis>=5.0,<7.0",
+    # Ingestion (Phase 02): workbook, CSV, PDF parsing and typed Parquet output.
+    "python-multipart>=0.0.9,<1.0",
+    "openpyxl>=3.1,<4.0",
+    "pyarrow>=17,<24",
+    "pymupdf>=1.24,<2.0",
 ]
 
 [project.optional-dependencies]
@@ -47,6 +52,8 @@ filterwarnings = [
     "error::DeprecationWarning:mindweave.*",
     # Emitted by starlette's own TestClient import, not by MindWeave code.
     "ignore:Using `httpx` with `starlette.testclient` is deprecated",
+    # Emitted by PyMuPDF's SWIG-generated bindings on import.
+    "ignore:builtin type .* has no __module__ attribute:DeprecationWarning",
 ]
 
 [tool.coverage.run]
@@ -70,3 +77,12 @@ python_version = "3.12"
 strict = true
 files = ["mindweave"]
 exclude = ["mindweave/backend/migrations"]
+
+[[tool.mypy.overrides]]
+module = ["pyarrow", "pyarrow.*", "openpyxl", "openpyxl.*", "pymupdf"]
+ignore_missing_imports = true
+
+# PyMuPDF ships a py.typed marker but no annotations; its calls are checked at runtime.
+[[tool.mypy.overrides]]
+module = ["mindweave.ingestion.pdf"]
+disable_error_code = ["no-untyped-call"]

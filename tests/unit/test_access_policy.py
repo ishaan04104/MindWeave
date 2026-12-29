@@ -21,6 +21,7 @@ def test_viewer_is_read_only() -> None:
         Permission.MEMBERS_MANAGE,
         Permission.DATASETS_WRITE,
         Permission.DATASETS_DELETE,
+        Permission.DATASETS_REVIEW,
     ):
         assert not role_has_permission(WorkspaceRole.VIEWER, denied), denied
 
@@ -28,6 +29,7 @@ def test_viewer_is_read_only() -> None:
 def test_member_writes_datasets_but_cannot_manage_workspace() -> None:
     assert role_has_permission(WorkspaceRole.MEMBER, Permission.DATASETS_WRITE)
     assert not role_has_permission(WorkspaceRole.MEMBER, Permission.DATASETS_DELETE)
+    assert not role_has_permission(WorkspaceRole.MEMBER, Permission.DATASETS_REVIEW)
     assert not role_has_permission(WorkspaceRole.MEMBER, Permission.WORKSPACE_UPDATE)
     assert not role_has_permission(WorkspaceRole.MEMBER, Permission.WORKSPACE_DELETE)
     assert not role_has_permission(WorkspaceRole.MEMBER, Permission.MEMBERS_MANAGE)
@@ -38,6 +40,7 @@ def test_admin_manages_members_and_datasets_but_cannot_delete_workspace() -> Non
     assert role_has_permission(WorkspaceRole.ADMIN, Permission.MEMBERS_MANAGE)
     assert role_has_permission(WorkspaceRole.ADMIN, Permission.DATASETS_WRITE)
     assert role_has_permission(WorkspaceRole.ADMIN, Permission.DATASETS_DELETE)
+    assert role_has_permission(WorkspaceRole.ADMIN, Permission.DATASETS_REVIEW)
     assert not role_has_permission(WorkspaceRole.ADMIN, Permission.WORKSPACE_DELETE)
 
 

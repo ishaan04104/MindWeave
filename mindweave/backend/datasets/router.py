@@ -16,9 +16,10 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from mindweave.backend.auth.dependencies import DbSession
+from mindweave.backend.auth.dependencies import AppSettings, DbSession
 from mindweave.backend.models import Dataset
 from mindweave.backend.schemas.datasets import DatasetCreate, DatasetPublic, DatasetUpdate
+from mindweave.ingestion.storage import remove_dataset_storage
 from mindweave.security.access import Permission, WorkspaceAccess, require_permission
 
 router = APIRouter(prefix="/workspaces/{workspace_id}/datasets", tags=["datasets"])
@@ -117,8 +118,12 @@ def update_dataset(
 
 
 @router.delete("/{dataset_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_dataset(dataset_id: UUID, access: CanDeleteDatasets, db: DbSession) -> Response:
+def delete_dataset(
+    dataset_id: UUID, access: CanDeleteDatasets, db: DbSession, settings: AppSettings
+) -> Response:
     dataset = _get_dataset_or_404(db, access.workspace.id, dataset_id)
     db.delete(dataset)
     db.commit()
+    # Versions, tables and columns are removed by ON DELETE CASCADE; clear artefacts too.
+    remove_dataset_storage(settings.storage_dir, access.workspace.id, dataset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

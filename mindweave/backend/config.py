@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "MindWeave"
-    version: str = "0.1.0"
+    version: str = "0.2.0"
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
@@ -43,6 +43,15 @@ class Settings(BaseSettings):
     jwt_issuer: str = "mindweave"
     access_token_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
     refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
+
+    # Ingestion / storage (Phase 02).
+    # Local filesystem root for original uploads and Parquet partitions.
+    storage_dir: Path = REPO_ROOT / "var" / "storage"
+    max_upload_bytes: int = Field(default=50 * 1024 * 1024, ge=1024, le=1024 * 1024 * 512)
+    max_workbook_sheets: int = Field(default=50, ge=1, le=500)
+    max_rows_per_table: int = Field(default=50_000, ge=1, le=10_000_000)
+    max_columns_per_table: int = Field(default=200, ge=1, le=2000)
+    max_pdf_pages: int = Field(default=500, ge=1, le=10_000)
 
     # Streamlit (8501) for the first UI; Vite/React dev server (5173) later.
     cors_origins: list[str] = Field(

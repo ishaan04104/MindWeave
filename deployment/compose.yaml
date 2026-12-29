@@ -59,6 +59,9 @@ services:
       MINDWEAVE_REDIS_URL: redis://redis:6379/0
       MINDWEAVE_JWT_SECRET: ${MINDWEAVE_JWT_SECRET:?set MINDWEAVE_JWT_SECRET in your shell or root .env}
       MINDWEAVE_CORS_ORIGINS: '["http://localhost:8501","http://localhost:5173"]'
+      MINDWEAVE_STORAGE_DIR: /app/var/storage
+    volumes:
+      - mindweave_storage:/app/var/storage
     ports:
       - "8000:8000"
     depends_on:
@@ -75,3 +78,4 @@ services:
 
 volumes:
   mindweave_pgdata:
+  mindweave_storage:

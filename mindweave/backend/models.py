@@ -1,20 +1,26 @@
-"""ORM models for the Phase 01 foundation: identity, workspaces and dataset registry."""
+"""ORM models: identity, workspaces, dataset registry and ingested versions."""
 
 from __future__ import annotations
 
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
+    JSON,
+    BigInteger,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     func,
     true,
 )
@@ -24,6 +30,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mindweave.backend.database import Base
+from mindweave.ingestion.types import ColumnType, Sensitivity, SourceType, TableKind
 
 
 class WorkspaceRole(enum.StrEnum):
@@ -37,6 +44,7 @@ class DatasetStatus(enum.StrEnum):
     REGISTERED = "registered"
     PROCESSING = "processing"
     READY = "ready"
+    NEEDS_REVIEW = "needs_review"
     FAILED = "failed"
     RETIRED = "retired"
 
@@ -149,7 +157,7 @@ class AuthSession(Base):
 
 
 class Dataset(TimestampMixin, Base):
-    """Dataset registry entry. Upload, versioning and profiling arrive in Phase 02."""
+    """Dataset registry entry; ``version`` points at the currently active version."""
 
     __tablename__ = "datasets"
     __table_args__ = (UniqueConstraint("workspace_id", "name", name="uq_datasets_workspace_name"),)
@@ -172,12 +180,144 @@ class Dataset(TimestampMixin, Base):
     )
 
     workspace: Mapped[Workspace] = relationship(back_populates="datasets")
+    versions: Mapped[list[DatasetVersion]] = relationship(
+        back_populates="dataset",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DatasetVersion.version",
+    )
+
+
+class DatasetVersion(Base):
+    """One immutable upload of a dataset: source fingerprint, lineage and profile status."""
+
+    __tablename__ = "dataset_versions"
+    __table_args__ = (
+        UniqueConstraint("dataset_id", "version", name="uq_dataset_versions_dataset_version"),
+        Index("ix_dataset_versions_dataset_fingerprint", "dataset_id", "fingerprint"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    dataset_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("datasets.id", ondelete="CASCADE"), index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[DatasetStatus] = mapped_column(
+        _enum_column(DatasetStatus, "dataset_status_enum"),
+        default=DatasetStatus.PROCESSING,
+        server_default=DatasetStatus.PROCESSING.value,
+        nullable=False,
+    )
+    source_type: Mapped[SourceType] = mapped_column(
+        _enum_column(SourceType, "source_type_enum"), nullable=False
+    )
+    source_filename: Mapped[str] = mapped_column(String(255))
+    media_type: Mapped[str] = mapped_column(String(120))
+    size_bytes: Mapped[int] = mapped_column(BigInteger)
+    fingerprint: Mapped[str] = mapped_column(String(64), index=True)
+    raw_path: Mapped[str] = mapped_column(String(500))
+    row_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    table_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    rejected_row_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    external_processing_allowed: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    uploaded_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    dataset: Mapped[Dataset] = relationship(back_populates="versions")
+    tables: Mapped[list[DatasetTable]] = relationship(
+        back_populates="version",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DatasetTable.ordinal",
+    )
+
+
+class DatasetTable(Base):
+    """A parsed sheet/table (or ``pages`` for a PDF) persisted as a Parquet partition."""
+
+    __tablename__ = "dataset_tables"
+    __table_args__ = (
+        UniqueConstraint("version_id", "name", name="uq_dataset_tables_version_name"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    version_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_versions.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    name: Mapped[str] = mapped_column(String(120))
+    kind: Mapped[TableKind] = mapped_column(
+        _enum_column(TableKind, "table_kind_enum"), nullable=False
+    )
+    row_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    column_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    rejected_row_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    parquet_path: Mapped[str] = mapped_column(String(500))
+    rejected_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+
+    version: Mapped[DatasetVersion] = relationship(back_populates="tables")
+    columns: Mapped[list[DatasetColumn]] = relationship(
+        back_populates="table",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="DatasetColumn.ordinal",
+    )
+
+
+class DatasetColumn(Base):
+    """Profile and sensitivity classification of one column of a parsed table."""
+
+    __tablename__ = "dataset_columns"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    ordinal: Mapped[int] = mapped_column(Integer, nullable=False)
+    name: Mapped[str] = mapped_column(String(200))
+    inferred_type: Mapped[ColumnType] = mapped_column(
+        _enum_column(ColumnType, "column_type_enum"), nullable=False
+    )
+    nullable: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    null_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    null_rate: Mapped[float] = mapped_column(Float, nullable=False)
+    distinct_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_candidate_key: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    role: Mapped[str] = mapped_column(String(20))
+    allowed_aggregations: Mapped[list[str]] = mapped_column(JSON, default=list)
+    stats: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    sensitivity: Mapped[Sensitivity] = mapped_column(
+        _enum_column(Sensitivity, "column_sensitivity_enum"),
+        default=Sensitivity.NONE,
+        server_default=Sensitivity.NONE.value,
+        nullable=False,
+    )
+    sensitivity_reason: Mapped[str | None] = mapped_column(String(200), nullable=True)
+
+    table: Mapped[DatasetTable] = relationship(back_populates="columns")
 
 
 __all__ = [
     "AuthSession",
     "Dataset",
+    "DatasetColumn",
     "DatasetStatus",
+    "DatasetTable",
+    "DatasetVersion",
     "User",
     "Workspace",
     "WorkspaceMember",

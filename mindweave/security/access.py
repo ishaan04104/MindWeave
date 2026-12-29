@@ -32,6 +32,7 @@ class Permission(enum.StrEnum):
     DATASETS_READ = "datasets:read"
     DATASETS_WRITE = "datasets:write"
     DATASETS_DELETE = "datasets:delete"
+    DATASETS_REVIEW = "datasets:review"
 
 
 _ALL_ROLES = frozenset(WorkspaceRole)
@@ -47,6 +48,7 @@ ROLE_PERMISSIONS: dict[Permission, frozenset[WorkspaceRole]] = {
         {WorkspaceRole.OWNER, WorkspaceRole.ADMIN, WorkspaceRole.MEMBER}
     ),
     Permission.DATASETS_DELETE: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN}),
+    Permission.DATASETS_REVIEW: frozenset({WorkspaceRole.OWNER, WorkspaceRole.ADMIN}),
 }
 
 

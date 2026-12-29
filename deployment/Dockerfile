@@ -7,7 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    MINDWEAVE_ENVIRONMENT=production
+    MINDWEAVE_ENVIRONMENT=production \
+    MINDWEAVE_STORAGE_DIR=/app/var/storage
 
 WORKDIR /app
 
@@ -18,7 +19,9 @@ COPY mindweave ./mindweave
 RUN pip install --upgrade pip && pip install .
 
 COPY deployment/entrypoint.sh /usr/local/bin/entrypoint.sh
-RUN chmod +x /usr/local/bin/entrypoint.sh && chown -R mindweave:mindweave /app
+RUN chmod +x /usr/local/bin/entrypoint.sh \
+    && mkdir -p /app/var/storage \
+    && chown -R mindweave:mindweave /app
 
 USER mindweave
 

@@ -8,6 +8,8 @@ truncated after every test, so tests are independent and order does not matter.
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -24,16 +26,39 @@ TEST_DATABASE_URL = os.environ.get(
     "postgresql+psycopg://mindweave:mindweave@localhost:5432/mindweave_test",
 )
 
+# Uploaded files and Parquet output go to a throwaway directory during tests.
+TEST_STORAGE_DIR = Path(tempfile.mkdtemp(prefix="mindweave-test-storage-"))
+
 # Configure the application for tests BEFORE importing application modules.
 os.environ["MINDWEAVE_ENVIRONMENT"] = "test"
 os.environ["MINDWEAVE_DATABASE_URL"] = TEST_DATABASE_URL
 os.environ["MINDWEAVE_JWT_SECRET"] = "test-secret-for-mindweave-integration-tests-0123456789"
+os.environ["MINDWEAVE_STORAGE_DIR"] = str(TEST_STORAGE_DIR)
 
 from mindweave.backend.config import get_settings  # noqa: E402
 from mindweave.backend.database import get_engine, get_session_factory  # noqa: E402
 from mindweave.backend.main import app  # noqa: E402
 
-_TABLES = ("datasets", "auth_sessions", "workspace_members", "workspaces", "users")
+_TABLES = (
+    "dataset_columns",
+    "dataset_tables",
+    "dataset_versions",
+    "datasets",
+    "auth_sessions",
+    "workspace_members",
+    "workspaces",
+    "users",
+)
+
+
+def _clear_storage() -> None:
+    if not TEST_STORAGE_DIR.exists():
+        return
+    for child in TEST_STORAGE_DIR.iterdir():
+        if child.is_dir():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -56,6 +81,7 @@ def _migrated_database() -> Iterator[None]:
     command.upgrade(alembic_cfg, "head")
     yield
     get_engine().dispose()
+    shutil.rmtree(TEST_STORAGE_DIR, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)
@@ -63,6 +89,7 @@ def _clean_tables() -> Iterator[None]:
     yield
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE TABLE {', '.join(_TABLES)} RESTART IDENTITY CASCADE"))
+    _clear_storage()
 
 
 @pytest.fixture

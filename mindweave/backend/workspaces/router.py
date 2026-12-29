@@ -9,9 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from mindweave.backend.auth.dependencies import CurrentAuth, DbSession
+from mindweave.backend.auth.dependencies import AppSettings, CurrentAuth, DbSession
 from mindweave.backend.auth.router import normalize_email
-from mindweave.backend.models import User, Workspace, WorkspaceMember, WorkspaceRole
+from mindweave.backend.models import Dataset, User, Workspace, WorkspaceMember, WorkspaceRole
 from mindweave.backend.schemas.workspaces import (
     MemberAdd,
     MemberPublic,
@@ -20,6 +20,7 @@ from mindweave.backend.schemas.workspaces import (
     WorkspacePublic,
     WorkspaceUpdate,
 )
+from mindweave.ingestion.storage import remove_dataset_storage
 from mindweave.security.access import Permission, WorkspaceAccess, require_permission
 
 router = APIRouter(prefix="/workspaces", tags=["workspaces"])
@@ -112,9 +113,13 @@ def update_workspace(
 
 
 @router.delete("/{workspace_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_workspace(access: CanDeleteWorkspace, db: DbSession) -> Response:
+def delete_workspace(access: CanDeleteWorkspace, db: DbSession, settings: AppSettings) -> Response:
+    workspace_id = access.workspace.id
+    dataset_ids = list(db.scalars(select(Dataset.id).where(Dataset.workspace_id == workspace_id)))
     db.delete(access.workspace)
     db.commit()
+    for dataset_id in dataset_ids:
+        remove_dataset_storage(settings.storage_dir, workspace_id, dataset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
