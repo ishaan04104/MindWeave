@@ -40,6 +40,7 @@ from mindweave.backend.database import get_engine, get_session_factory  # noqa: 
 from mindweave.backend.main import app  # noqa: E402
 
 _TABLES = (
+    "retrieval_citations",
     "table_relationships",
     "table_keys",
     "dataset_columns",

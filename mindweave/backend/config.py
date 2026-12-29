@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "MindWeave"
-    version: str = "0.4.0"
+    version: str = "0.5.0"
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
@@ -60,6 +60,12 @@ class Settings(BaseSettings):
     analytics_max_memory_mb: int = Field(default=512, ge=64, le=4096)
     analytics_max_steps: int = Field(default=20, ge=1, le=50)
     analytics_sql_max_bytes: int = Field(default=200_000, ge=10_000, le=2_000_000)
+    # Retrieval (Phase 06): bounded local indexing of approved workspace content.
+    retrieval_max_chunks: int = Field(default=50_000, ge=100, le=500_000)
+    retrieval_max_query_chars: int = Field(default=1_000, ge=20, le=10_000)
+    retrieval_chunk_chars: int = Field(default=1_536, ge=128, le=8_192)
+    retrieval_chunk_overlap_chars: int = Field(default=192, ge=0, le=2_048)
+    retrieval_max_top_k: int = Field(default=20, ge=1, le=100)
 
     # Streamlit (8501) for the first UI; Vite/React dev server (5173) later.
     cors_origins: list[str] = Field(

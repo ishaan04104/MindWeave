@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 05 — SQL parity** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 06 — Retrieval** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -16,7 +16,7 @@ Current status: **Phase 05 — SQL parity** is complete (see [Phase roadmap](#ph
 | 03 | Relationships: schema graph, approve a key, reject an ambiguous join | ✅ Complete |
 | 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ✅ Complete |
 | 05 | SQL: same plan against a read-only database, prove result parity | ✅ Complete |
-| 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | Planned |
+| 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | ✅ Complete |
 | 07 | Agents: LangGraph, MCP and provider routing with failure handling | Planned |
 | 08 | Memory: resume threads, invalidate outdated results, cache isolation | Planned |
 | 09 | Security: redaction, permissions and model-boundary tests | Planned |
@@ -42,9 +42,13 @@ Pandas registry and verify the expected Engineering/Operations result — see
 DuckDB SQL over the immutable Parquet snapshot and prove exact Pandas parity — see
 `test_execute_sql_reproduces_pandas_result_with_read_only_query`.
 
+**Phase 06 exit condition (verified by tests):** advise a retrieval strategy, run six deterministic
+local baselines and return a permission-checked citation that can be opened — see
+`tests/unit/test_retrieval.py` and `tests/integration/test_retrieval.py`.
+
 ---
 
-## Architecture (Phase 05)
+## Architecture (Phase 06)
 
 ```
 Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
@@ -69,6 +73,9 @@ FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  Postgr
          │
          ├──  SQL parity (mindweave/backend/analytics/sql.py)
          │      same plan → quoted SQL + bound values → SQLGlot policy → DuckDB read-only snapshot
+         │
+         ├──  Retrieval (mindweave/retrieval + mindweave/backend/retrieval)
+         │      advisor → bounded local lexical/character baselines → opaque citation viewer
          │
          └──  Redis 8 (health check today; cache from Phase 08)
 ```
@@ -185,6 +192,12 @@ variables win). All keys use the `MINDWEAVE_` prefix — see `.env.example`.
 | `MINDWEAVE_ANALYTICS_MAX_RESULT_ROWS` | `100000` | Inline result-row bound |
 | `MINDWEAVE_ANALYTICS_MAX_MEMORY_MB` | `512` | Per-frame Pandas memory bound |
 | `MINDWEAVE_ANALYTICS_MAX_STEPS` | `20` | Maximum operations in one plan |
+| `MINDWEAVE_ANALYTICS_SQL_MAX_BYTES` | `200000` | Generated SQL byte bound |
+| `MINDWEAVE_RETRIEVAL_MAX_CHUNKS` | `50000` | Local index chunk bound |
+| `MINDWEAVE_RETRIEVAL_MAX_QUERY_CHARS` | `1000` | Query length bound |
+| `MINDWEAVE_RETRIEVAL_CHUNK_CHARS` | `1536` | Chunk size |
+| `MINDWEAVE_RETRIEVAL_CHUNK_OVERLAP_CHARS` | `192` | Chunk overlap |
+| `MINDWEAVE_RETRIEVAL_MAX_TOP_K` | `20` | Maximum returned citations |
 
 `.env` is created by `make setup` with a generated secret and is git-ignored; add any overrides
 there or export them in the shell.
@@ -226,6 +239,9 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `DELETE` | `/workspaces/{workspace_id}/keys/{key_id}` | admin+ | Revoke an approved key |
 | `POST` | `/workspaces/{workspace_id}/analytics/execute` | member | Execute a strict, bounded Pandas plan against the active schema |
 | `POST` | `/workspaces/{workspace_id}/analytics/execute-sql` | member | Execute the same plan as read-only DuckDB SQL and return the exact Pandas parity proof |
+| `GET` | `/workspaces/{workspace_id}/retrieval/advice?question=` | member | Recommend retrieval or keep a numerical question on analytics |
+| `POST` | `/workspaces/{workspace_id}/retrieval/search` | member | Run a bounded local six-strategy text search |
+| `GET` | `/workspaces/{workspace_id}/retrieval/citations/{citation_id}` | member | Recheck ownership and open one versioned citation |
 
 **Roles and permissions**
 
@@ -412,6 +428,7 @@ Migrations:
 - `mindweave/backend/migrations/versions/20261229_48059bc6a0d0_initial_foundation_schema.py`
 - `mindweave/backend/migrations/versions/20261229_066c6feaab73_dataset_versions_and_ingestion_profiles.py`
 - `mindweave/backend/migrations/versions/20261229_0bd63c906dc9_schema_keys_and_relationships.py`
+- `mindweave/backend/migrations/versions/20261229_6a1f2e3d4c5b_retrieval_citations.py`
 
 | Table | Purpose |
 |---|---|
@@ -425,6 +442,7 @@ Migrations:
 | `dataset_columns` | profile per column: table, ordinal, name, inferred type, nullable, null count/rate, distinct count, candidate key, role, allowed aggregations, stats JSON, sensitivity + reason |
 | `table_keys` | approved key per table: ordered `columns` JSON, SHA-256 `fingerprint`, approver + time, timestamps; unique `(table_id, fingerprint)` |
 | `table_relationships` | directed candidate/approved/rejected join between two tables: ordered `from_columns`/`to_columns` JSON, `fingerprint`, cardinality, join type, status, ambiguity flag/reason, score, evidence JSON, decider + time + note, timestamps; unique `(from_table_id, to_table_id, fingerprint)`, cascade on table delete |
+| `retrieval_citations` | opaque workspace-scoped pointer to a versioned table row/text column and chunk offsets; raw excerpts are not stored; cascades on workspace/table delete |
 
 All enum-like columns are `VARCHAR` + named `CHECK` constraints (no PostgreSQL enum types), so
 adding values is a simple constraint change. `alembic check` must stay clean.
@@ -520,6 +538,26 @@ Its response includes the generated SQL, `parity.checked`, `parity.matches`, the
 read-only snapshot engine for the 8 GB local profile; a PostgreSQL reporting connector and
 cross-database dialect matrix remain future hardening work.
 
+## Retrieval and citations (Phase 06)
+
+`GET …/retrieval/advice` classifies query shape without sending content to a model. Numerical
+questions are routed back to typed analytics; identifiers such as `E402` prefer exact lookup;
+explanatory questions prefer the spelling-tolerant semantic baseline; ordinary document lookup
+defaults to hybrid search.
+
+`POST …/retrieval/search` indexes active workspace text locally and returns one of six deterministic
+strategies: `exact_field`, `bm25`, `tfidf`, `semantic`, `hybrid` (reciprocal-rank fusion) and
+`rerank`. The semantic baseline is a bounded character n-gram cosine search, not a hidden resident
+embedding model, which keeps the 8 GB profile offline and reproducible. Sensitive columns are
+excluded from the index. Each result is an opaque citation pointer containing dataset, table,
+version, row/page coordinate, score and excerpt coverage.
+
+Citation pointers store only source coordinates, never raw excerpts. The viewer re-reads the
+versioned Parquet partition, reapplies sensitivity policy, checks workspace ownership and returns
+the source fingerprint. Six-way benchmark helpers report Recall@k, Precision@k, hit rate, MRR and
+nDCG over frozen relevance labels. Search is local and bounded; embedding models, persistent
+vector indexes and rerank cross-encoders are later optimisations.
+
 ## Current limitations (by design)
 
 - Ingestion runs **synchronously inside the upload request** (appropriate for the local
@@ -549,6 +587,9 @@ cross-database dialect matrix remain future hardening work.
 - Phase 04 supports the page-7 Pandas operation subset only. SQL parity, read-only database
   compilation and cross-engine reconciliation are now implemented for DuckDB; PostgreSQL
   reporting views and dialect-specific parity remain future work.
+- Phase 06 retrieval is a local lexical/character baseline over active text. It does not yet load
+  Sentence Transformers, BM25S/OpenSearch or a cross-encoder; benchmark labels must be supplied by
+  the caller and no model-based evaluation is performed.
 - No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
 - Redis is only used by the health check until the cache lands in Phase 08.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
@@ -560,6 +601,7 @@ mindweave/
   backend/        FastAPI app, config, database, ORM models, auth, workspaces, datasets, versions, schemas
     relationships/ schema graph, keys, discovery/review and join-path service + router
     analytics/    bounded Pandas execution service + API router
+    retrieval/    advisor, six local search baselines, benchmark and citation service
     migrations/   Alembic environment and versions
   security/       workspace access control (roles → permissions)
   ingestion/      XLSX/CSV/PDF parsers, profiling, sensitivity rules, Parquet writer, storage layout,
@@ -574,7 +616,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 06 — Retrieval
+## Next: Phase 07 — Agents
 
 Compile the same validated analytics plan into a read-only SQL target, enforce database-side
 limits and prove that Pandas and SQL return the same names, values and ordering.

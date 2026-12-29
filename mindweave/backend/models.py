@@ -403,6 +403,34 @@ class TableRelationship(TimestampMixin, Base):
     to_table: Mapped[DatasetTable] = relationship(foreign_keys=[to_table_id], lazy="raise")
 
 
+class RetrievalCitation(Base):
+    """Opaque citation pointer to a versioned Parquet row/chunk.
+
+    Raw excerpts are intentionally not stored here. The citation viewer
+    re-reads the source partition and reapplies the current sensitivity policy.
+    """
+
+    __tablename__ = "retrieval_citations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    column_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    chunk_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    query_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    table: Mapped[DatasetTable] = relationship(lazy="raise")
+
+
 __all__ = [
     "AuthSession",
     "Dataset",
@@ -410,6 +438,7 @@ __all__ = [
     "DatasetStatus",
     "DatasetTable",
     "DatasetVersion",
+    "RetrievalCitation",
     "TableKey",
     "TableRelationship",
     "User",
