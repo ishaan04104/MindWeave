@@ -8,9 +8,11 @@ import pandas as pd
 import pytest
 from pydantic import ValidationError
 
+from mindweave.analytics.errors import PlanValidationError
 from mindweave.analytics.plan import AnalyticsPlan, GroupByStep, JoinStep, ValueType
 from mindweave.analytics.registry import AGGREGATIONS, apply_comparison
 from mindweave.analytics.rounding import decimal_to_str, quantize_decimal
+from mindweave.backend.analytics.sql import _validate_generated_sql, quote_identifier
 from mindweave.ingestion.relationships import Cardinality, JoinType
 
 
@@ -100,3 +102,10 @@ def test_rounding_is_deterministic_and_half_up() -> None:
     assert quantize_decimal(Decimal("1.2345675")) == Decimal("1.234568")
     assert decimal_to_str(Decimal("70000.000000")) == "70000"
     assert decimal_to_str(Decimal("0.125000")) == "0.125"
+
+
+def test_sql_policy_quotes_identifiers_and_rejects_writes() -> None:
+    assert quote_identifier('employee"name') == '"employee""name"'
+    _validate_generated_sql('SELECT * FROM "safe_view" WHERE "x" = ?', 10_000)
+    with pytest.raises(PlanValidationError):
+        _validate_generated_sql("SELECT 1; DROP TABLE users", 10_000)

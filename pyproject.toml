@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mindweave"
-version = "0.3.0"
+version = "0.4.0"
 description = "MindWeave - a conversational platform for documents, spreadsheets and databases"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -31,6 +31,9 @@ dependencies = [
     "streamlit>=1.40,<2.0",
     # Analytics (Phase 04): bounded, allowlisted Pandas execution.
     "pandas>=2.2,<4.0",
+    # SQL parity (Phase 05): in-memory DuckDB over immutable Parquet + SQLGlot policy parsing.
+    "duckdb>=1.2,<2.0",
+    "sqlglot>=26,<30",
 ]
 
 [project.optional-dependencies]
@@ -85,7 +88,18 @@ files = ["mindweave"]
 exclude = ["mindweave/backend/migrations"]
 
 [[tool.mypy.overrides]]
-module = ["pyarrow", "pyarrow.*", "openpyxl", "openpyxl.*", "pymupdf", "pandas", "pandas.*"]
+module = [
+    "pyarrow",
+    "pyarrow.*",
+    "openpyxl",
+    "openpyxl.*",
+    "pymupdf",
+    "pandas",
+    "pandas.*",
+    "duckdb",
+    "sqlglot",
+    "sqlglot.*",
+]
 ignore_missing_imports = true
 
 # PyMuPDF ships a py.typed marker but no annotations; its calls are checked at runtime.

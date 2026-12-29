@@ -149,3 +149,55 @@ def test_analytics_rejects_unapproved_relationships_and_unknown_fields(
         headers=bearer(tokens),
     )
     assert response.status_code == 422
+
+
+def test_execute_sql_reproduces_pandas_result_with_read_only_query(
+    client: TestClient,
+) -> None:
+    tokens, _user_id, workspace_id = register_owner(client)
+    _upload_demo(client, tokens, workspace_id)
+    relationship_id = _approve_relationship(client, tokens, workspace_id)
+    plan = {
+        "dataset": "demo_v1",
+        "source": "employees",
+        "steps": [
+            {
+                "op": "join",
+                "relationship": relationship_id,
+                "how": "left",
+                "validate": "many_to_one",
+            },
+            {
+                "op": "group_by",
+                "keys": ["department_id", "department_name"],
+                "metrics": [
+                    {"fn": "mean", "col": "salary", "as": "avg_salary"},
+                    {"fn": "sum", "col": "salary", "as": "total_salary"},
+                    {"fn": "nunique", "col": "employee_id", "as": "headcount"},
+                ],
+            },
+            {"op": "filter", "col": "headcount", "cmp": "gte", "value": 2},
+            {
+                "op": "sort",
+                "by": ["avg_salary", "department_id"],
+                "ascending": [False, True],
+            },
+            {"op": "limit", "rows": 2},
+        ],
+    }
+    response = client.post(
+        f"{API}/workspaces/{workspace_id}/analytics/execute-sql",
+        json=plan,
+        headers=bearer(tokens),
+    )
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["engine"] == "duckdb_sql"
+    assert result["parity"]["checked"] is True
+    assert result["parity"]["matches"] is True
+    assert result["parity"]["compared_rows"] == 2
+    assert [row["department_name"] for row in result["rows"]] == ["Engineering", "Operations"]
+    assert "SELECT" in result["sql"].upper()
+    assert "INSERT" not in result["sql"].upper()
+    assert "UPDATE" not in result["sql"].upper()
+    assert "DELETE" not in result["sql"].upper()

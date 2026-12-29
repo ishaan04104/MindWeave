@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "MindWeave"
-    version: str = "0.3.0"
+    version: str = "0.4.0"
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     analytics_max_result_rows: int = Field(default=100_000, ge=1_000, le=1_000_000)
     analytics_max_memory_mb: int = Field(default=512, ge=64, le=4096)
     analytics_max_steps: int = Field(default=20, ge=1, le=50)
+    analytics_sql_max_bytes: int = Field(default=200_000, ge=10_000, le=2_000_000)
 
     # Streamlit (8501) for the first UI; Vite/React dev server (5173) later.
     cors_origins: list[str] = Field(

@@ -38,3 +38,22 @@ class AnalyticsResult(BaseModel):
     chart: dict[str, Any] | None = None
     started_at: datetime
     duration_ms: float = Field(ge=0)
+
+
+class AnalyticsParity(BaseModel):
+    """Proof metadata for a SQL result reconciled with the Pandas engine."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    checked: bool
+    matches: bool
+    pandas_result_id: UUID
+    compared_rows: int = Field(ge=0)
+    compared_columns: int = Field(ge=0)
+
+
+class SQLAnalyticsResult(AnalyticsResult):
+    """SQL result plus the generated read-only query and parity proof."""
+
+    sql: str
+    parity: AnalyticsParity

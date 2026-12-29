@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 04 — Analytics** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 05 — SQL parity** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -15,7 +15,7 @@ Current status: **Phase 04 — Analytics** is complete (see [Phase roadmap](#pha
 | 02 | Ingestion: parse a workbook and a PDF; lineage, types, permissions, rejected rows | ✅ Complete |
 | 03 | Relationships: schema graph, approve a key, reject an ambiguous join | ✅ Complete |
 | 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ✅ Complete |
-| 05 | SQL: same plan against a read-only database, prove result parity | Planned |
+| 05 | SQL: same plan against a read-only database, prove result parity | ✅ Complete |
 | 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | Planned |
 | 07 | Agents: LangGraph, MCP and provider routing with failure handling | Planned |
 | 08 | Memory: resume threads, invalidate outdated results, cache isolation | Planned |
@@ -38,9 +38,13 @@ ambiguous join — see `tests/integration/test_relationships.py` and the Streaml
 Pandas registry and verify the expected Engineering/Operations result — see
 `tests/integration/test_analytics.py`.
 
+**Phase 05 exit condition (verified by tests):** execute the same validated plan through read-only
+DuckDB SQL over the immutable Parquet snapshot and prove exact Pandas parity — see
+`test_execute_sql_reproduces_pandas_result_with_read_only_query`.
+
 ---
 
-## Architecture (Phase 04)
+## Architecture (Phase 05)
 
 ```
 Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
@@ -48,7 +52,7 @@ Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
         └──────────────────┬────────────────────────────┘
                            ▼
 FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  PostgreSQL 16 (+ pgvector)
-   auth · workspaces · datasets · versions · relationships · analytics    var/pgdata
+   auth · workspaces · datasets · versions · relationships · analytics · SQL parity    var/pgdata
    · keys · schema graph · join paths · health
         │
         ├──  Ingestion pipeline (mindweave/ingestion, in-process, local-only)
@@ -62,6 +66,9 @@ FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  Postgr
          │
          ├──  Analytics (mindweave/analytics + mindweave/backend/analytics)
          │      strict plan → schema/permission validation → fixed Pandas registry → result contract
+         │
+         ├──  SQL parity (mindweave/backend/analytics/sql.py)
+         │      same plan → quoted SQL + bound values → SQLGlot policy → DuckDB read-only snapshot
          │
          └──  Redis 8 (health check today; cache from Phase 08)
 ```
@@ -218,6 +225,7 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `POST` / `GET` | `/workspaces/{workspace_id}/keys` | admin+ / member | Approve an ordered key tuple (`{"table_id", "columns"}`) / list approved keys |
 | `DELETE` | `/workspaces/{workspace_id}/keys/{key_id}` | admin+ | Revoke an approved key |
 | `POST` | `/workspaces/{workspace_id}/analytics/execute` | member | Execute a strict, bounded Pandas plan against the active schema |
+| `POST` | `/workspaces/{workspace_id}/analytics/execute-sql` | member | Execute the same plan as read-only DuckDB SQL and return the exact Pandas parity proof |
 
 **Roles and permissions**
 
@@ -229,7 +237,7 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | Update workspace, manage members | ✅ | ✅ | — | — |
 | Delete workspace | ✅ | — | — | — |
 
-Analytics execution uses `datasets:read`; it does not grant access to inactive versions, rejected
+Analytics and SQL execution use `datasets:read`; they do not grant access to inactive versions, rejected
 relationships or another workspace. The plan cannot choose a user, role, credential, engine other
 than Pandas, or arbitrary Python.
 
@@ -498,6 +506,20 @@ Pandas memory. Exceeding a bound returns `413`; schema and operation violations 
 stored-data or cardinality violations return `409`. No `eval`, `exec`, arbitrary dataframe
 expressions or model-generated Python are executed.
 
+## SQL parity (Phase 05)
+
+`POST /workspaces/{workspace_id}/analytics/execute-sql` accepts the same plan, executes Pandas
+first, compiles the plan to a single parameterised `SELECT`, parses that SQL with SQLGlot, then
+executes it in an in-memory DuckDB connection over the immutable Parquet files. Server-resolved
+paths and identifiers are quoted; filter values are bound parameters. The SQL policy rejects
+writes, DDL, administrative commands, multiple statements and anything other than a `SELECT`.
+
+The endpoint fails closed unless SQL and Pandas return identical column names, values and ordering.
+Its response includes the generated SQL, `parity.checked`, `parity.matches`, the Pandas
+`result_id`, compared row/column counts and the SQL result. DuckDB is used as the lightweight
+read-only snapshot engine for the 8 GB local profile; a PostgreSQL reporting connector and
+cross-database dialect matrix remain future hardening work.
+
 ## Current limitations (by design)
 
 - Ingestion runs **synchronously inside the upload request** (appropriate for the local
@@ -525,7 +547,8 @@ expressions or model-generated Python are executed.
 - Analytics currently executes synchronously in the API request and returns rows inline. A result
   store, downloadable exports, Plotly rendering and asynchronous jobs are future work.
 - Phase 04 supports the page-7 Pandas operation subset only. SQL parity, read-only database
-  compilation and cross-engine reconciliation are Phase 05.
+  compilation and cross-engine reconciliation are now implemented for DuckDB; PostgreSQL
+  reporting views and dialect-specific parity remain future work.
 - No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
 - Redis is only used by the health check until the cache lands in Phase 08.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
@@ -551,7 +574,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 05 — SQL parity
+## Next: Phase 06 — Retrieval
 
 Compile the same validated analytics plan into a read-only SQL target, enforce database-side
 limits and prove that Pandas and SQL return the same names, values and ordering.
