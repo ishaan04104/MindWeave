@@ -77,6 +77,38 @@ class SecurityEvent(Base):
     )
 
 
+class ProviderCredential(Base):
+    """Encrypted provider configuration owned by one user in one workspace."""
+
+    __tablename__ = "provider_credentials"
+    __table_args__ = (
+        UniqueConstraint(
+            "workspace_id", "user_id", "provider", name="uq_provider_credential_owner"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    encrypted_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+    base_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    model: Mapped[str] = mapped_column(String(200), nullable=False)
+    enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
+    )
+
+
 class DatasetStatus(enum.StrEnum):
     REGISTERED = "registered"
     PROCESSING = "processing"
@@ -553,6 +585,7 @@ __all__ = [
     "DatasetStatus",
     "DatasetTable",
     "DatasetVersion",
+    "ProviderCredential",
     "ResultReference",
     "ResultReferenceStatus",
     "RetrievalCitation",

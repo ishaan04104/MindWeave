@@ -17,6 +17,15 @@ type Page =
   | "Settings";
 
 type Message = { role: "user" | "assistant"; content: string };
+type Provider = {
+  provider: "ollama" | "groq" | "google" | "huggingface";
+  configured: boolean;
+  enabled: boolean;
+  model: string;
+  base_url: string;
+  requires_api_key: boolean;
+  models: string[];
+};
 
 const navigation: { group: string; items: Page[] }[] = [
   { group: "Workspace", items: ["Home", "Chat", "Content Hub", "Knowledge"] },
@@ -51,6 +60,9 @@ export default function Page() {
   const [page, setPage] = useState<Page>("Home");
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [threadId, setThreadId] = useState<string | null>(null);
+  const [chatBusy, setChatBusy] = useState(false);
+  const [chatError, setChatError] = useState("");
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoStatus, setDemoStatus] = useState("");
   const [demoError, setDemoError] = useState("");
@@ -104,20 +116,49 @@ export default function Page() {
     }
   }
 
-  function submitChat(event: FormEvent) {
+  async function submitChat(event: FormEvent) {
     event.preventDefault();
-    if (!prompt.trim()) return;
+    if (!prompt.trim() || !token || !workspaceId || chatBusy) return;
     const question = prompt.trim();
+    setChatError("");
+    setChatBusy(true);
     setMessages((current) => [
       ...current,
       { role: "user", content: question },
-      {
-        role: "assistant",
-        content:
-          "Chat execution is being connected to the provider gateway. The new interface is ready for streaming answers, citations, and persistent threads.",
-      },
     ]);
     setPrompt("");
+    try {
+      const response = await api<{
+        thread_id: string;
+        content: string;
+        provider: string;
+        model: string;
+      }>(
+        `/workspaces/${workspaceId}/chat`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            message: question,
+            thread_id: threadId,
+            local_only: true,
+            include_context: true,
+          }),
+        },
+        token,
+      );
+      setThreadId(response.thread_id);
+      setMessages((current) => [
+        ...current,
+        {
+          role: "assistant",
+          content: `${response.content}\n\n_${response.provider} · ${response.model}_`,
+        },
+      ]);
+    } catch (error) {
+      setChatError(error instanceof Error ? error.message : "Chat request failed");
+    } finally {
+      setChatBusy(false);
+    }
   }
 
   if (!token) {
@@ -223,7 +264,7 @@ export default function Page() {
         </header>
         <div className="content">
           {page === "Home" && <Home workspace={workspace} datasets={datasets} onNavigate={setPage} />}
-          {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} />}
+          {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} busy={chatBusy} error={chatError} />}
           {page === "Knowledge" && <Knowledge datasets={datasets} />}
           {page === "Data sources" && (
             <DataSources
@@ -282,7 +323,7 @@ export default function Page() {
           {page === "Workflows" && <SimplePage title="Workflows" description="Compose repeatable knowledge and data operations." cards={["Workflow builder", "Triggers", "Scheduled runs"]} />}
           {page === "Playground" && <SimplePage title="Playground" description="Explore analytics plans and deterministic SQL results." cards={["Analytics plan", "SQL parity", "Result preview"]} />}
           {page === "Runs" && <SimplePage title="Runs" description="Review conversations, agent runs, and audit activity." cards={["Recent activity", "Saved results", "Security events"]} />}
-          {page === "Models & APIs" && <SimplePage title="Models & APIs" description="Configure local and hosted model providers." cards={["Ollama", "Groq", "Google AI Studio", "Hugging Face Hub"]} />}
+          {page === "Models & APIs" && <Models token={token} workspaceId={workspaceId} />}
           {page === "Settings" && <SimplePage title="Settings" description="Manage workspace preferences and access." cards={["Workspace", "Members", "Preferences"]} />}
         </div>
       </section>
@@ -302,8 +343,40 @@ function Home({ workspace, datasets, onNavigate }: { workspace?: Workspace; data
   </>;
 }
 
-function Chat({ messages, prompt, setPrompt, submit }: { messages: Message[]; prompt: string; setPrompt: (value: string) => void; submit: (event: FormEvent) => void }) {
-  return <div className="chat-page"><PageHeader title="Chat" description="Ask questions across your workspace and keep the reasoning trail." /><div className="chat-layout"><div className="chat-window">{messages.length === 0 ? <div className="empty-chat"><div className="sparkle">✦</div><h2>What would you like to know?</h2><p className="muted">Ask about policies, customers, spend, employees, or connected sources.</p><div className="suggestions"><button>Summarize vendor spend</button><button>Find authentication policies</button><button>Show high-priority tickets</button></div></div> : messages.map((message, index) => <div className={`message ${message.role}`} key={`${message.role}-${index}`}><span className="message-avatar">{message.role === "user" ? "You" : "MW"}</span><div><b>{message.role === "user" ? "You" : "MindWeave"}</b><p>{message.content}</p>{message.role === "assistant" && <small className="citation-note">Citations will appear here with the connected provider.</small>}</div></div>)}</div><form className="chat-composer" onSubmit={submit}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything about your workspace..." rows={2} /><div className="composer-footer"><span className="muted small">Local retrieval · Provider configured in Models & APIs</span><button className="primary-button" type="submit">Send&nbsp; ↑</button></div></form></div></div>;
+function Chat({ messages, prompt, setPrompt, submit, busy, error }: { messages: Message[]; prompt: string; setPrompt: (value: string) => void; submit: (event: FormEvent) => void; busy: boolean; error: string }) {
+  const suggestions = ["Summarize vendor spend", "Find authentication policies", "Show high-priority tickets"];
+  return <div className="chat-page"><PageHeader title="Chat" description="Ask questions across your workspace and keep the reasoning trail." /><div className="chat-layout"><div className="chat-window">{messages.length === 0 ? <div className="empty-chat"><div className="sparkle">✦</div><h2>What would you like to know?</h2><p className="muted">Ask about policies, customers, spend, employees, or connected sources.</p><div className="suggestions">{suggestions.map((item) => <button key={item} onClick={() => setPrompt(item)}>{item}</button>)}</div></div> : messages.map((message, index) => <div className={`message ${message.role}`} key={`${message.role}-${index}`}><span className="message-avatar">{message.role === "user" ? "You" : "MW"}</span><div><b>{message.role === "user" ? "You" : "MindWeave"}</b><p>{message.content}</p>{message.role === "assistant" && <small className="citation-note">Retrieved citations are included in the response context.</small>}</div></div>)}{busy && <p className="muted chat-loading">MindWeave is retrieving context and thinking…</p>}{error && <p className="error">{error}</p>}</div><form className="chat-composer" onSubmit={submit}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything about your workspace..." rows={2} /><div className="composer-footer"><span className="muted small">Ollama · local retrieval · persistent thread</span><button className="primary-button" type="submit" disabled={busy}> {busy ? "Thinking…" : "Send ↑"}</button></div></form></div></div>;
+}
+
+function Models({ token, workspaceId }: { token: string; workspaceId: string }) {
+  const [providers, setProviders] = useState<Provider[]>([]);
+  const [error, setError] = useState("");
+  const load = () => api<Provider[]>(`/workspaces/${workspaceId}/providers`, {}, token).then(setProviders).catch((e: Error) => setError(e.message));
+  useEffect(() => { if (workspaceId) load(); }, [workspaceId]);
+  return <><PageHeader title="Models & APIs" description="Configure local and hosted model providers. Keys are encrypted by the backend." />{error && <p className="error">{error}</p>}<div className="provider-grid">{providers.map((provider) => <ProviderCard key={provider.provider} provider={provider} token={token} workspaceId={workspaceId} refresh={load} />)}</div></>;
+}
+
+function ProviderCard({ provider, token, workspaceId, refresh }: { provider: Provider; token: string; workspaceId: string; refresh: () => void }) {
+  const [apiKey, setApiKey] = useState("");
+  const [model, setModel] = useState(provider.model);
+  const [baseUrl, setBaseUrl] = useState(provider.base_url);
+  const [status, setStatus] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function save() {
+    setBusy(true); setStatus("");
+    try {
+      await api(`/workspaces/${workspaceId}/providers/${provider.provider}`, { method: "PUT", body: JSON.stringify({ api_key: apiKey || undefined, model, base_url: baseUrl, enabled: true }) }, token);
+      setApiKey(""); setStatus("Saved securely."); refresh();
+    } catch (error) { setStatus(error instanceof Error ? error.message : "Save failed"); } finally { setBusy(false); }
+  }
+  async function test() {
+    setBusy(true); setStatus("Testing connection…");
+    try {
+      const result = await api<{ ok: boolean; message: string }>(`/workspaces/${workspaceId}/providers/${provider.provider}/test`, { method: "POST" }, token);
+      setStatus(result.message);
+    } catch (error) { setStatus(error instanceof Error ? error.message : "Test failed"); } finally { setBusy(false); }
+  }
+  return <div className="panel provider-card"><div className="panel-heading"><div><h3>{provider.provider === "google" ? "Google AI Studio" : provider.provider === "huggingface" ? "Hugging Face Hub" : provider.provider[0].toUpperCase() + provider.provider.slice(1)}</h3><span className={`status ${provider.configured ? "" : "not-configured"}`}>{provider.configured ? "Configured" : "Not configured"}</span></div><span className="feature-icon">◎</span></div><label>Model<select value={model} onChange={(event) => setModel(event.target.value)}>{provider.models.map((item) => <option value={item} key={item}>{item}</option>)}</select></label><label>Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} /></label>{provider.requires_api_key && <label>API key<input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder={provider.configured ? "Saved — enter a replacement" : "Paste your API key"} /></label>}<div className="provider-actions"><button className="secondary-button" onClick={test} disabled={busy}>Test connection</button><button className="primary-button" onClick={save} disabled={busy}>Save</button></div>{status && <small className={status.includes("failed") || status.includes("requires") ? "error" : "success"}>{status}</small>}</div>;
 }
 
 function Knowledge({ datasets }: { datasets: Dataset[] }) {

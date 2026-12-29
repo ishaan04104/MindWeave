@@ -19,6 +19,7 @@ dependencies = [
     "alembic>=1.13,<2.0",
     "pyjwt>=2.9,<3.0",
     "argon2-cffi>=23.1,<26.0",
+    "cryptography>=43,<47",
     "redis>=5.0,<7.0",
     # Ingestion (Phase 02): workbook, CSV, PDF parsing and typed Parquet output.
     "python-multipart>=0.0.9,<1.0",

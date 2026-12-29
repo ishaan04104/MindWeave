@@ -11,6 +11,7 @@ class ProviderKind(enum.StrEnum):
     OLLAMA = "ollama"
     GROQ = "groq"
     GOOGLE = "google"
+    HUGGINGFACE = "huggingface"
 
 
 class RouteMode(enum.StrEnum):
@@ -95,6 +96,16 @@ DEFAULT_CAPABILITIES = (
     ProviderCapability(
         ProviderKind.GOOGLE,
         "configured-gemini-model",
+        False,
+        False,
+        True,
+        True,
+        32768,
+        1,
+    ),
+    ProviderCapability(
+        ProviderKind.HUGGINGFACE,
+        "configured-huggingface-model",
         False,
         False,
         True,

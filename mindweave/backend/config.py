@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     jwt_issuer: str = "mindweave"
     access_token_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
     refresh_token_ttl_days: int = Field(default=14, ge=1, le=90)
+    credential_encryption_key: str | None = None
 
     # Ingestion / storage (Phase 02).
     # Local filesystem root for original uploads and Parquet partitions.
