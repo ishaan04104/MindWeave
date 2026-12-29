@@ -62,7 +62,7 @@ from remote model boundaries, and restrict audit events to admin users — see
 ## Architecture (Phase 09)
 
 ```
-Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
+Next.js UI (frontend-next, port 5173)          Direct API clients / Swagger UI
         │  httpx + JWT bearer token                    │
         └──────────────────┬────────────────────────────┘
                            ▼
@@ -126,10 +126,12 @@ make migrate      # apply Alembic migrations
 make redis-build  # one-time Redis build from source (~1 min)
 make redis-up     # start Redis on 127.0.0.1:6379
 make dev          # API + Swagger UI at http://127.0.0.1:8000/docs
-make ui           # Streamlit UI at http://127.0.0.1:8501 (leave `make dev` running)
+  make ui           # Next.js UI at http://127.0.0.1:5173 (leave `make dev` running)
 ```
 
-The Streamlit UI signs in (or registers), selects a workspace and exposes tabs for the schema
+The Next.js UI signs in, selects a workspace, and exposes focused product screens for chat,
+knowledge, data sources, agents, workflows, analytics, runs, models, and settings. The legacy
+Streamlit UI remains available with `make streamlit`.
 graph (with SVG download and rediscovery), key approval/revocation, relationship review, approved
 join-path planning, and dataset/version uploads. It talks to the API over HTTP; set
 `MINDWEAVE_API_URL` to point it elsewhere (default `http://127.0.0.1:8000/api/v1`).
@@ -153,7 +155,7 @@ and later deployment:
 | PostgreSQL 16.2 + pgvector 0.6.2 | Bundled `pgserver` binaries, project-local cluster in `var/pgdata` | ~40–80 MB |
 | Redis 8.12 | Binary built from source into `.tools/redis` | ~5–15 MB |
 | FastAPI / Uvicorn | `.venv` | ~80–120 MB |
-| Streamlit UI (optional, `make ui`) | `.venv` | ~100–180 MB |
+| Next.js UI (`make ui`) | Node.js | ~100–180 MB |
 
 For later phases: run Ollama on the host with one of the small models already pulled
 (`qwen2.5:1.5b`, `llama3.2:1b`, `gemma3:1b`), limit background workers to one job at a time,

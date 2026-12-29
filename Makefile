@@ -5,6 +5,7 @@ COMPOSE := docker compose --env-file .env -f deployment/compose.yaml
 
 .PHONY: help setup install env db-up db-down db-status db-reset db-psql \
 	redis-build redis-up redis-down redis-status services-up services-down demo-data \
+	web streamlit \
 	migrate migration-check revision dev ui test test-cov lint format typecheck check \
 	compose-config compose-up compose-down clean
 
@@ -66,6 +67,9 @@ redis-status: ## Show local Redis status
 demo-data: ## Generate fictional CSV, XLSX and PDF sources for the demo
 	$(PY) scripts/generate_synthetic_demo.py
 
+web: ## Run the Next.js product UI on http://127.0.0.1:5173
+	cd frontend-next && if [ ! -d node_modules ]; then npm install; fi && npm run dev
+
 services-up: db-up redis-up ## Start PostgreSQL and Redis
 
 services-down: db-down redis-down ## Stop PostgreSQL and Redis
@@ -83,7 +87,9 @@ revision: ## Autogenerate a migration: make revision m="message"
 dev: ## Run the API with auto-reload on http://127.0.0.1:8000
 	.venv/bin/uvicorn mindweave.backend.main:app --reload --host 127.0.0.1 --port 8000
 
-ui: ## Run the Streamlit UI on http://127.0.0.1:8501 (start `make dev` first)
+ui: web ## Run the product UI on http://127.0.0.1:5173 (start `make dev` first)
+
+streamlit: ## Run the legacy Streamlit admin UI on http://127.0.0.1:8501
 	.venv/bin/streamlit run frontend/app.py --server.port 8501 --server.address 127.0.0.1 --browser.gatherUsageStats false
 
 test: ## Run the test suite (uses the mindweave_test database)
