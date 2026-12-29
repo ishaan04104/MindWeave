@@ -1,0 +1,16 @@
+"""Aggregates all version 1 API routers."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from mindweave.backend.auth.router import router as auth_router
+from mindweave.backend.datasets.router import router as datasets_router
+from mindweave.backend.health import router as health_router
+from mindweave.backend.workspaces.router import router as workspaces_router
+
+api_router = APIRouter()
+api_router.include_router(health_router)
+api_router.include_router(auth_router)
+api_router.include_router(workspaces_router)
+api_router.include_router(datasets_router)
