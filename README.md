@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 06 — Retrieval** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 07 — Agents** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -17,7 +17,7 @@ Current status: **Phase 06 — Retrieval** is complete (see [Phase roadmap](#pha
 | 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ✅ Complete |
 | 05 | SQL: same plan against a read-only database, prove result parity | ✅ Complete |
 | 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | ✅ Complete |
-| 07 | Agents: LangGraph, MCP and provider routing with failure handling | Planned |
+| 07 | Agents: LangGraph, MCP and provider routing with failure handling | ✅ Complete |
 | 08 | Memory: resume threads, invalidate outdated results, cache isolation | Planned |
 | 09 | Security: redaction, permissions and model-boundary tests | Planned |
 | 10 | Evaluation: regression fixtures and sanitised trace dashboard | Planned |
@@ -46,9 +46,13 @@ DuckDB SQL over the immutable Parquet snapshot and prove exact Pandas parity —
 local baselines and return a permission-checked citation that can be opened — see
 `tests/unit/test_retrieval.py` and `tests/integration/test_retrieval.py`.
 
+**Phase 07 exit condition (verified by tests):** route a request through typed tool/provider
+contracts, keep restricted data local, and fail closed when the chosen provider is unavailable —
+see `tests/unit/test_agents.py` and `tests/integration/test_agents.py`.
+
 ---
 
-## Architecture (Phase 06)
+## Architecture (Phase 07)
 
 ```
 Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
@@ -76,6 +80,9 @@ FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  Postgr
          │
          ├──  Retrieval (mindweave/retrieval + mindweave/backend/retrieval)
          │      advisor → bounded local lexical/character baselines → opaque citation viewer
+         │
+         ├──  Agents (mindweave/agents + mindweave/gateway)
+         │      typed state → policy-first provider route → bounded tool contracts/fallbacks
          │
          └──  Redis 8 (health check today; cache from Phase 08)
 ```
@@ -242,6 +249,7 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `GET` | `/workspaces/{workspace_id}/retrieval/advice?question=` | member | Recommend retrieval or keep a numerical question on analytics |
 | `POST` | `/workspaces/{workspace_id}/retrieval/search` | member | Run a bounded local six-strategy text search |
 | `GET` | `/workspaces/{workspace_id}/retrieval/citations/{citation_id}` | member | Recheck ownership and open one versioned citation |
+| `POST` | `/workspaces/{workspace_id}/agents/route` | member | Select a policy-eligible provider without invoking external inference |
 
 **Roles and permissions**
 
@@ -558,6 +566,24 @@ the source fingerprint. Six-way benchmark helpers report Recall@k, Precision@k, 
 nDCG over frozen relevance labels. Search is local and bounded; embedding models, persistent
 vector indexes and rerank cross-encoders are later optimisations.
 
+## Agents and provider routing (Phase 07)
+
+`POST …/agents/route` is a policy-first route planner, not an unrestricted model proxy. It keeps
+identity, workspace and permissions server-bound; the request can supply a question and intent but
+cannot grant itself a role, choose credentials or bypass data classification. Numerical intents
+route to the deterministic analytics registry. Restricted/sensitive or `local_only` requests may
+use only an available local provider; hosted Groq/Google routes are blocked. Manual provider
+selection fails closed when the provider is unavailable, too small for the requested context or
+blocked by policy.
+
+`mindweave/agents/contracts.py` defines versioned tool names, required permissions, sensitivity
+limits and maximum rows. `ToolRegistry.execute` rechecks workspace identity and permission at the
+tool boundary. `mindweave/agents/orchestrator.py` carries an opaque request id, server-bound
+identity marker, route decision and bounded retry/fallback counts. The local implementation is an
+explicit typed state machine rather than a resident LangGraph worker, avoiding a large always-on
+model process on the 8 GB profile; it can be replaced by LangGraph without changing tool
+contracts.
+
 ## Current limitations (by design)
 
 - Ingestion runs **synchronously inside the upload request** (appropriate for the local
@@ -590,6 +616,9 @@ vector indexes and rerank cross-encoders are later optimisations.
 - Phase 06 retrieval is a local lexical/character baseline over active text. It does not yet load
   Sentence Transformers, BM25S/OpenSearch or a cross-encoder; benchmark labels must be supplied by
   the caller and no model-based evaluation is performed.
+- Phase 07 performs route planning and tool-contract enforcement but does not call Ollama, Groq or
+  Google. Provider adapters, LangGraph checkpoints and MCP transport are deferred until their
+  credentials/models and security tests are configured.
 - No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
 - Redis is only used by the health check until the cache lands in Phase 08.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
@@ -607,7 +636,10 @@ mindweave/
   ingestion/      XLSX/CSV/PDF parsers, profiling, sensitivity rules, Parquet writer, storage layout,
                   relationship discovery/planning (relationships.py) and SVG rendering (graph_render.py)
   analytics/      strict plan models, allowlisted Pandas registry, rounding and errors
-  retrieval/ gateway/ agents/ services/ ml/ evaluation/   (later phases)
+  retrieval/      advisor, six local search baselines, benchmark and citation service
+  gateway/        provider capabilities and policy-first routing
+  agents/         typed tool contracts and bounded orchestration state
+  services/ ml/ evaluation/   (later phases)
 frontend/         Streamlit UI (app.py)
 scripts/          db.sh (PostgreSQL), redis.sh, build-redis.sh
 tests/            unit/ and integration/
@@ -616,7 +648,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 07 — Agents
+## Next: Phase 08 — Memory
 
-Compile the same validated analytics plan into a read-only SQL target, enforce database-side
-limits and prove that Pandas and SQL return the same names, values and ordering.
+Persist conversation threads and opaque result references, invalidate stale results when source
+versions change, and test cache isolation across users and workspaces.

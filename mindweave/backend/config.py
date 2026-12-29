@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "MindWeave"
-    version: str = "0.5.0"
+    version: str = "0.6.0"
     environment: Literal["development", "test", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
