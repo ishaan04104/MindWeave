@@ -45,6 +45,10 @@ class ChatRequest(BaseModel):
     model: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
     local_only: bool = True
     include_context: bool = True
+    retrieval_strategy: str | None = None
+    top_k: int | None = Field(default=None, ge=1, le=20)
+    min_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    use_cache: bool = True
 
 
 class ChatCitation(BaseModel):
@@ -52,6 +56,10 @@ class ChatCitation(BaseModel):
     table_name: str
     excerpt: str
     score: float
+    confidence: float = 0.0
+    heading: str | None = None
+    lexical_score: float | None = None
+    semantic_score: float | None = None
     citation_id: UUID
 
 
@@ -61,3 +69,5 @@ class ChatResponse(BaseModel):
     model: str
     content: str
     citations: list[ChatCitation] = Field(default_factory=list)
+    cache_hit: bool = False
+    guardrail_warnings: list[str] = Field(default_factory=list)

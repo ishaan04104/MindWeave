@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import math
+import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,6 +42,12 @@ def run_benchmark(
     cases: list[BenchmarkCase],
     *,
     top_k: int = 5,
+    rrf_k: int = 60,
+    per_index_k: int = 30,
+    min_confidence: float = 0.0,
+    semantic_weight: float = 0.5,
+    lexical_weight: float = 0.5,
+    query_dense_scores: Mapping[str, Mapping[str, float]] | None = None,
 ) -> dict[str, Any]:
     """Run all six strategies over frozen relevance labels."""
     if not cases:
@@ -48,18 +56,36 @@ def run_benchmark(
         raise ValueError("top_k must be between 1 and 20")
     reports: dict[str, Any] = {}
     for strategy in RetrievalStrategy:
+        started = time.perf_counter()
         values = [
             _metrics(
                 [
                     item.chunk.chunk_id
-                    for item in search_chunks(case.query, chunks, strategy=strategy, top_k=top_k)
+                    for item in search_chunks(
+                        case.query,
+                        chunks,
+                        strategy=strategy,
+                        top_k=top_k,
+                        rrf_k=rrf_k,
+                        per_index_k=per_index_k,
+                        min_confidence=min_confidence,
+                        semantic_weight=semantic_weight,
+                        lexical_weight=lexical_weight,
+                        dense_scores=(
+                            query_dense_scores.get(case.query) if query_dense_scores else None
+                        ),
+                    )
                 ],
                 case.relevant_chunk_ids,
                 top_k,
             )
             for case in cases
         ]
-        reports[strategy.value] = {
-            metric: sum(value[metric] for value in values) / len(values) for metric in values[0]
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        summary = {
+            metric: round(sum(value[metric] for value in values) / len(values), 6)
+            for metric in values[0]
         }
+        summary["avg_latency_ms"] = round(elapsed_ms / len(cases), 4)
+        reports[strategy.value] = summary
     return {"top_k": top_k, "case_count": len(cases), "strategies": reports}

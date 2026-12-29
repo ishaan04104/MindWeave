@@ -39,3 +39,28 @@ class AgentRouteResponse(BaseModel):
     retry_budget: int
     fallback_budget: int
     server_bound_identity: bool
+
+
+class AgentToolPublic(BaseModel):
+    name: str
+    version: str
+    permission: str
+    max_rows: int
+    sensitivity_limit: str
+    description: str
+
+
+class AgentExecuteRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Annotated[str, StringConstraints(min_length=1, max_length=60)]
+    arguments: dict[str, object] = Field(default_factory=dict)
+
+
+class AgentExecuteResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    tool: str
+    version: str
+    rows: int
+    value: object

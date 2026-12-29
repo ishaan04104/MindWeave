@@ -16,6 +16,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     Integer,
+    LargeBinary,
     String,
     Text,
     UniqueConstraint,
@@ -576,6 +577,303 @@ class ResultReference(Base):
     thread: Mapped[ConversationThread] = relationship(back_populates="results")
 
 
+class WorkspaceRagConfig(TimestampMixin, Base):
+    """Per-workspace embedding model, chunking and RAG retrieval strategy."""
+
+    __tablename__ = "workspace_rag_configs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), unique=True, index=True
+    )
+    embedding_provider: Mapped[str] = mapped_column(
+        String(30), default="local_tfidf", server_default="local_tfidf", nullable=False
+    )
+    embedding_model: Mapped[str] = mapped_column(
+        String(200), default="tfidf-hash-v1", server_default="tfidf-hash-v1", nullable=False
+    )
+    chunking_strategy: Mapped[str] = mapped_column(
+        String(30), default="section", server_default="section", nullable=False
+    )
+    chunk_size: Mapped[int] = mapped_column(Integer, default=1200, server_default="1200")
+    chunk_overlap: Mapped[int] = mapped_column(Integer, default=160, server_default="160")
+    delimiter: Mapped[str] = mapped_column(
+        String(64), default="\n\n", server_default="\n\n", nullable=False
+    )
+    section_pattern: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    retrieval_strategy: Mapped[str] = mapped_column(
+        String(30), default="hybrid", server_default="hybrid", nullable=False
+    )
+    top_k: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    per_index_k: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    min_confidence: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    rrf_k: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    semantic_weight: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    lexical_weight: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    rerank_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    local_only: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+
+
+class RagIndex(Base):
+    """Immutable snapshot of a built workspace or per-RAG chunk & embedding index."""
+
+    __tablename__ = "rag_indexes"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("deployed_agents.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    embedding_provider: Mapped[str] = mapped_column(String(30), nullable=False)
+    embedding_model: Mapped[str] = mapped_column(String(200), nullable=False)
+    embedding_dim: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    chunking_strategy: Mapped[str] = mapped_column(String(30), nullable=False)
+    chunk_size: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_overlap: Mapped[int] = mapped_column(Integer, nullable=False)
+    delimiter: Mapped[str] = mapped_column(String(64), nullable=False)
+    collection_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    chunk_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    dataset_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    indexed_sources: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    duration_ms: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    chunks: Mapped[list[RagChunkVector]] = relationship(
+        back_populates="index", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class RagChunkVector(Base):
+    """Persisted chunk coordinate and L2-normalised float32 embedding vector.
+
+    Raw excerpts are intentionally omitted so live sensitivity rules are
+    re-checked whenever Parquet source text is read.
+    """
+
+    __tablename__ = "rag_chunk_vectors"
+    __table_args__ = (Index("ix_rag_chunk_vectors_index_table", "index_id", "table_id"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    index_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("rag_indexes.id", ondelete="CASCADE"), index=True
+    )
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    chunk_id: Mapped[str] = mapped_column(String(300), nullable=False)
+    dataset_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    table_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    source_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    row_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    column_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_start: Mapped[int] = mapped_column(Integer, nullable=False)
+    chunk_end: Mapped[int] = mapped_column(Integer, nullable=False)
+    heading: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    locator: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    token_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    embedding_dim: Mapped[int] = mapped_column(Integer, nullable=False)
+    embedding_blob: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+    index: Mapped[RagIndex] = relationship(back_populates="chunks")
+
+
+class Workflow(TimestampMixin, Base):
+    """Saved multi-step deterministic workflow inside a workspace."""
+
+    __tablename__ = "workflows"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    steps: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    schedule_interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_scheduled_run_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    runs: Mapped[list[WorkflowRun]] = relationship(
+        back_populates="workflow", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class WorkflowRun(Base):
+    """Execution record for a saved workflow."""
+
+    __tablename__ = "workflow_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    workflow_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workflows.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    input_payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    step_results: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    duration_ms: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    triggered_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    workflow: Mapped[Workflow] = relationship(back_populates="runs")
+
+
+class MemoryFact(Base):
+    """Selective long-term memory facts/preferences worth infusing across threads."""
+
+    __tablename__ = "memory_facts"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    category: Mapped[str] = mapped_column(
+        String(30), default="preference", server_default="preference", nullable=False
+    )
+    content: Mapped[str] = mapped_column(String(500), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class EvaluationRun(Base):
+    """Persisted RAG benchmark run over labelled workspace cases."""
+
+    __tablename__ = "evaluation_runs"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    agent_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("deployed_agents.id", ondelete="CASCADE"), index=True, nullable=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    collection_version: Mapped[str] = mapped_column(String(64), nullable=False)
+    top_k: Mapped[int] = mapped_column(Integer, nullable=False)
+    case_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    passed: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    results: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class DeployedAgent(TimestampMixin, Base):
+    """A deployed workspace agent with custom system prompt, model and RAG settings."""
+
+    __tablename__ = "deployed_agents"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    agent_type: Mapped[str] = mapped_column(
+        String(30), default="agent", server_default="agent", nullable=False
+    )
+    system_prompt: Mapped[str] = mapped_column(Text, nullable=False)
+    provider: Mapped[str] = mapped_column(
+        String(30), default="ollama", server_default="ollama", nullable=False
+    )
+    model: Mapped[str] = mapped_column(
+        String(200), default="qwen2.5:1.5b", server_default="qwen2.5:1.5b", nullable=False
+    )
+    temperature: Mapped[float] = mapped_column(Float, default=0.2, server_default="0.2")
+    local_only: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    use_rag: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    sql_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    selected_datasets: Mapped[list[str]] = mapped_column(JSON, default=list)
+    rag_strategy: Mapped[str] = mapped_column(
+        String(30), default="hybrid", server_default="hybrid", nullable=False
+    )
+    embedding_provider: Mapped[str] = mapped_column(
+        String(30), default="local_tfidf", server_default="local_tfidf", nullable=False
+    )
+    embedding_model: Mapped[str] = mapped_column(
+        String(200), default="tfidf-hash-v1", server_default="tfidf-hash-v1", nullable=False
+    )
+    chunking_strategy: Mapped[str] = mapped_column(
+        String(30), default="section", server_default="section", nullable=False
+    )
+    chunk_size: Mapped[int] = mapped_column(Integer, default=1200, server_default="1200")
+    chunk_overlap: Mapped[int] = mapped_column(Integer, default=160, server_default="160")
+    delimiter: Mapped[str] = mapped_column(
+        String(64), default="\n\n", server_default="\n\n", nullable=False
+    )
+    section_pattern: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    top_k: Mapped[int] = mapped_column(Integer, default=5, server_default="5")
+    per_index_k: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    min_confidence: Mapped[float] = mapped_column(Float, default=0.0, server_default="0")
+    rrf_k: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    semantic_weight: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    lexical_weight: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    rerank_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    eval_enabled: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=true(), nullable=False
+    )
+    eval_evaluators: Mapped[list[str]] = mapped_column(JSON, default=list)
+    eval_min_faithfulness: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    eval_min_relevance: Mapped[float] = mapped_column(Float, default=0.4, server_default="0.4")
+    eval_min_safety: Mapped[float] = mapped_column(Float, default=0.8, server_default="0.8")
+    eval_min_overall: Mapped[float] = mapped_column(Float, default=0.5, server_default="0.5")
+    allowed_tools: Mapped[list[str]] = mapped_column(JSON, default=list)
+    status: Mapped[str] = mapped_column(
+        String(30), default="deployed", server_default="deployed", nullable=False
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+
 __all__ = [
     "AuthSession",
     "ConversationMessage",
@@ -585,7 +883,12 @@ __all__ = [
     "DatasetStatus",
     "DatasetTable",
     "DatasetVersion",
+    "DeployedAgent",
+    "EvaluationRun",
+    "MemoryFact",
     "ProviderCredential",
+    "RagChunkVector",
+    "RagIndex",
     "ResultReference",
     "ResultReferenceStatus",
     "RetrievalCitation",
@@ -594,7 +897,10 @@ __all__ = [
     "TableRelationship",
     "ThreadMessageRole",
     "User",
+    "Workflow",
+    "WorkflowRun",
     "Workspace",
     "WorkspaceMember",
+    "WorkspaceRagConfig",
     "WorkspaceRole",
 ]

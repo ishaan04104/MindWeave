@@ -8,10 +8,11 @@ application, and retries never bypass routing or tool permissions.
 from __future__ import annotations
 
 import enum
+from collections.abc import Iterable
 from dataclasses import dataclass
 from uuid import UUID, uuid4
 
-from mindweave.gateway.models import RouteDecision, RouteRequest
+from mindweave.gateway.models import ProviderCapability, RouteDecision, RouteRequest
 from mindweave.gateway.router import retry_order, route_request
 
 
@@ -34,8 +35,16 @@ class AgentState:
     server_bound_identity: bool = True
 
 
-def route_state(workspace_id: UUID, request: RouteRequest) -> AgentState:
-    decision = route_request(request)
+def route_state(
+    workspace_id: UUID,
+    request: RouteRequest,
+    capabilities: Iterable[ProviderCapability] | None = None,
+) -> AgentState:
+    decision = (
+        route_request(request)
+        if capabilities is None
+        else route_request(request, capabilities)
+    )
     return AgentState(
         request_id=uuid4(),
         workspace_id=workspace_id,

@@ -21,6 +21,9 @@ class SourceType(enum.StrEnum):
     XLSX = "xlsx"
     CSV = "csv"
     PDF = "pdf"
+    DOCX = "docx"
+    SQLITE = "sqlite"
+    TXT = "txt"
 
 
 class ColumnType(enum.StrEnum):

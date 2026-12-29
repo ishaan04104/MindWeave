@@ -380,9 +380,17 @@ def _register_views(connection: Any, views: Mapping[str, Path]) -> None:
             raise PlanDataError("Unable to create a read-only SQL view for stored data") from exc
 
 
-def _normalise_sql_frame(frame: pd.DataFrame) -> pd.DataFrame:
+def _normalise_sql_frame(
+    frame: pd.DataFrame, schema: Mapping[str, ValueType] | None = None
+) -> pd.DataFrame:
     for column in frame.columns:
-        frame[column] = frame[column].map(_normalise_value)
+        is_date = schema is not None and schema.get(column) is ValueType.DATE
+        series = frame[column].map(_normalise_value)
+        if is_date:
+            series = series.map(
+                lambda v: v[:10] if isinstance(v, str) and v.endswith("T00:00:00") else v
+            )
+        frame[column] = series
     return frame
 
 
@@ -416,7 +424,7 @@ def execute_sql_with_parity(
         raise PlanLimitError(
             f"Analytics result exceeds {settings.analytics_max_result_rows:,} rows"
         )
-    frame = _normalise_sql_frame(frame)
+    frame = _normalise_sql_frame(frame, schema=compiled.schema)
     rows = _records(frame)
     columns = _column_public(compiled.schema)
     pandas_columns = pandas_result.columns

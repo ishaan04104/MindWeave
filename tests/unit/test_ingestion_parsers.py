@@ -446,7 +446,10 @@ def test_source_type_for_filename() -> None:
     assert source_type_for_filename("a.XLSX") == SourceType.XLSX
     assert source_type_for_filename("dir/b.csv") == SourceType.CSV
     assert source_type_for_filename("report.Pdf") == SourceType.PDF
-    for bad in ("a.txt", "a.xls", "a.docx", "no_extension"):
+    assert source_type_for_filename("notes.txt") == SourceType.TXT
+    assert source_type_for_filename("policy.docx") == SourceType.DOCX
+    assert source_type_for_filename("employees.sqlite") == SourceType.SQLITE
+    for bad in ("a.exe", "a.xls", "a.zip", "no_extension"):
         with pytest.raises(UnsupportedFileTypeError):
             source_type_for_filename(bad)
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from uuid import UUID
 
@@ -11,6 +12,7 @@ from sqlalchemy.orm import Session, selectinload
 from mindweave.backend.models import (
     ConversationMessage,
     ConversationThread,
+    MemoryFact,
     ResultReference,
     ResultReferenceStatus,
     ThreadMessageRole,
@@ -20,6 +22,7 @@ from mindweave.backend.schemas.memory import (
     ResultReferenceCreate,
     ThreadCreate,
 )
+from mindweave.security.guardrails import scan_text
 
 
 class ThreadNotFoundError(Exception):
@@ -159,3 +162,119 @@ def invalidate_results_for_dataset(db: Session, dataset_id: UUID, new_version: i
     if changed:
         db.commit()
     return changed
+
+
+# ---------------------------------------------------------------------------
+# Selective cross-session memory (only facts/preferences worth remembering)
+# ---------------------------------------------------------------------------
+
+_MEMORY_TRIGGERS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "preference",
+        re.compile(
+            r"\b(?:remember that|please remember|always\s+(?:cite|use|respond|format|keep|answer)|"
+            r"i prefer|prefer to)\b",
+            re.I,
+        ),
+    ),
+    ("definition", re.compile(r"\b(?:define\s+[a-z0-9_]+ as|is defined as|stands for)\b", re.I)),
+    (
+        "fact",
+        re.compile(r"\b(?:my (?:name|project|team|role|company) is|our stack is)\b", re.I),
+    ),
+)
+
+
+def extract_memorable_fact(message: str) -> tuple[str, str] | None:
+    """Return ``(category, sanitized_fact)`` only if message states a durable fact."""
+    cleaned = message.strip()
+    if len(cleaned) < 12 or len(cleaned) > 400 or cleaned.endswith("?"):
+        return None
+    guard = scan_text(cleaned)
+    if guard.prompt_injection or guard.data_leakage:
+        return None
+    for category, pattern in _MEMORY_TRIGGERS:
+        if pattern.search(cleaned):
+            return category, cleaned
+    return None
+
+
+def list_memory_facts(
+    db: Session, *, workspace_id: UUID, user_id: UUID, limit: int = 20
+) -> list[MemoryFact]:
+    return list(
+        db.scalars(
+            select(MemoryFact)
+            .where(MemoryFact.workspace_id == workspace_id, MemoryFact.user_id == user_id)
+            .order_by(MemoryFact.created_at.desc())
+            .limit(limit)
+        )
+    )
+
+
+def add_memory_fact(
+    db: Session,
+    *,
+    workspace_id: UUID,
+    user_id: UUID,
+    content: str,
+    category: str = "fact",
+) -> MemoryFact | None:
+    guard = scan_text(content.strip())
+    if not guard.safe:
+        return None
+    normalized = guard.sanitized_text[:500]
+    existing = db.scalar(
+        select(MemoryFact).where(
+            MemoryFact.workspace_id == workspace_id,
+            MemoryFact.user_id == user_id,
+            MemoryFact.content == normalized,
+        )
+    )
+    if existing is not None:
+        return existing
+    fact = MemoryFact(
+        workspace_id=workspace_id,
+        user_id=user_id,
+        category=category[:30],
+        content=normalized,
+    )
+    db.add(fact)
+    db.commit()
+    db.refresh(fact)
+    return fact
+
+
+def maybe_remember(
+    db: Session, *, workspace_id: UUID, user_id: UUID, message: str
+) -> MemoryFact | None:
+    extracted = extract_memorable_fact(message)
+    if extracted is None:
+        return None
+    category, content = extracted
+    return add_memory_fact(
+        db, workspace_id=workspace_id, user_id=user_id, content=content, category=category
+    )
+
+
+def delete_memory_fact(db: Session, *, workspace_id: UUID, user_id: UUID, fact_id: UUID) -> bool:
+    fact = db.scalar(
+        select(MemoryFact).where(
+            MemoryFact.id == fact_id,
+            MemoryFact.workspace_id == workspace_id,
+            MemoryFact.user_id == user_id,
+        )
+    )
+    if fact is None:
+        return False
+    db.delete(fact)
+    db.commit()
+    return True
+
+
+def memory_prompt_block(db: Session, *, workspace_id: UUID, user_id: UUID) -> str:
+    facts = list_memory_facts(db, workspace_id=workspace_id, user_id=user_id, limit=8)
+    if not facts:
+        return ""
+    lines = "\n".join(f"- [{f.category}] {f.content}" for f in facts)
+    return f"USER PERSISTENT MEMORY (apply these saved facts & preferences):\n{lines}"

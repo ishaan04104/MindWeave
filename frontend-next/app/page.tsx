@@ -1,53 +1,74 @@
 "use client";
 
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { api, Dataset, Workspace } from "../lib/api";
+import { api, ApiError, Dataset, Workspace } from "../lib/api";
+import { ChatPanel } from "./chat-panel";
+import { DeploymentsPanel, DeploymentType } from "./deployments-panel";
+import { EmbeddingStrategyPanel } from "./embedding-strategy-panel";
+import { EvalSecurityPanel } from "./eval-security-panel";
+import { ProviderPanel } from "./provider-panel";
+import { SourceInspect, SourceUpload } from "./source-tools";
+import {
+  ContentHubPanel,
+  KnowledgePanel,
+  PlaygroundPanel,
+  RunsPanel,
+  SettingsPanel,
+  WorkflowsPanel,
+} from "./workspace-panels";
 
 type Page =
-  | "Home"
+  | "Overview"
   | "Chat"
-  | "Content Hub"
-  | "Knowledge"
-  | "Data sources"
-  | "Agents"
+  | "Deployments"
+  | "Knowledge & RAG"
+  | "Embedding Strategy"
+  | "Analytics & SQL"
+  | "Data Sources"
+  | "Relationships"
   | "Workflows"
-  | "Playground"
-  | "Runs"
+  | "Evaluations & Safety"
+  | "Runs & Audit"
   | "Models & APIs"
   | "Settings";
 
-type Message = { role: "user" | "assistant"; content: string };
-type Provider = {
-  provider: "ollama" | "groq" | "google" | "huggingface";
-  configured: boolean;
-  enabled: boolean;
-  model: string;
-  base_url: string;
-  requires_api_key: boolean;
-  models: string[];
-};
-
-const navigation: { group: string; items: Page[] }[] = [
-  { group: "Workspace", items: ["Home", "Chat", "Content Hub", "Knowledge"] },
-  { group: "Build", items: ["Data sources", "Agents", "Workflows", "Playground"] },
-  { group: "Operate", items: ["Runs", "Models & APIs", "Settings"] },
+const navigation: { group: string; items: { id: Page; icon: string }[] }[] = [
+  {
+    group: "Studio",
+    items: [
+      { id: "Overview", icon: "⌂" },
+      { id: "Chat", icon: "✦" },
+    ],
+  },
+  {
+    group: "Deployments",
+    items: [
+      { id: "Deployments", icon: "◉" },
+      { id: "Knowledge & RAG", icon: "◇" },
+      { id: "Embedding Strategy", icon: "◈" },
+      { id: "Analytics & SQL", icon: "△" },
+    ],
+  },
+  {
+    group: "Build",
+    items: [
+      { id: "Data Sources", icon: "⇧" },
+      { id: "Relationships", icon: "☍" },
+      { id: "Workflows", icon: "⌘" },
+    ],
+  },
+  {
+    group: "Operate",
+    items: [
+      { id: "Evaluations & Safety", icon: "⛨" },
+      { id: "Runs & Audit", icon: "◷" },
+      { id: "Models & APIs", icon: "◎" },
+      { id: "Settings", icon: "⚙" },
+    ],
+  },
 ];
 
-const icons: Record<Page, string> = {
-  Home: "⌂",
-  Chat: "✦",
-  "Content Hub": "▦",
-  Knowledge: "◇",
-  "Data sources": "⇧",
-  Agents: "◉",
-  Workflows: "⌘",
-  Playground: "△",
-  Runs: "◷",
-  "Models & APIs": "◎",
-  Settings: "⚙",
-};
-
-export default function Page() {
+export default function HomePage() {
   const [token, setToken] = useState<string | null>(null);
   const [email, setEmail] = useState("");
   const [fullName, setFullName] = useState("");
@@ -55,15 +76,18 @@ export default function Page() {
   const [authMode, setAuthMode] = useState<"signin" | "signup">("signin");
   const [authError, setAuthError] = useState("");
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [workspaceLoading, setWorkspaceLoading] = useState(true);
+  const [workspaceRetry, setWorkspaceRetry] = useState(0);
   const [workspaceId, setWorkspaceId] = useState("");
   const [datasets, setDatasets] = useState<Dataset[]>([]);
-  const [page, setPage] = useState<Page>("Home");
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [prompt, setPrompt] = useState("");
-  const [threadId, setThreadId] = useState<string | null>(null);
-  const [chatBusy, setChatBusy] = useState(false);
-  const [chatError, setChatError] = useState("");
-  const [chatProvider, setChatProvider] = useState<Provider["provider"]>("ollama");
+  const [docStatuses, setDocStatuses] = useState<
+    Record<string, { status: string; chunk_count: number; rag_names: string[]; embedding_model: string | null }>
+  >({});
+  const [deploymentCount, setDeploymentCount] = useState(0);
+  const [workflowCount, setWorkflowCount] = useState(0);
+  const [page, setPage] = useState<Page>("Overview");
+  const [launchType, setLaunchType] = useState<DeploymentType | undefined>(undefined);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoStatus, setDemoStatus] = useState("");
   const [demoError, setDemoError] = useState("");
@@ -75,19 +99,58 @@ export default function Page() {
 
   useEffect(() => {
     if (!token) return;
+    let active = true;
+    setWorkspaceLoading(true);
+    setWorkspaceError("");
     api<Workspace[]>("/workspaces", {}, token)
       .then((items) => {
+        if (!active) return;
         setWorkspaces(items);
-        if (!workspaceId && items[0]) setWorkspaceId(items[0].id);
+        setWorkspaceId((current) =>
+          items.some((item) => item.id === current) ? current : (items[0]?.id ?? ""),
+        );
       })
-      .catch((error: Error) => setAuthError(error.message));
-  }, [token, workspaceId]);
+      .catch((error: Error) => {
+        if (!active) return;
+        setWorkspaceError(error.message);
+        if (error instanceof ApiError && error.status === 401) {
+          window.localStorage.removeItem("mindweave_access_token");
+          setToken(null);
+          setWorkspaceId("");
+          setWorkspaces([]);
+          setAuthError(error.message);
+        }
+      })
+      .finally(() => {
+        if (active) setWorkspaceLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token, workspaceRetry]);
+
+  async function refreshSummary(wsId: string, tok: string) {
+    const [ds, deps, wfs, statuses] = await Promise.all([
+      api<Dataset[]>(`/workspaces/${wsId}/datasets`, {}, tok).catch(() => []),
+      api<unknown[]>(`/workspaces/${wsId}/agents/deployed`, {}, tok).catch(() => []),
+      api<unknown[]>(`/workspaces/${wsId}/workflows`, {}, tok).catch(() => []),
+      api<{ dataset_id: string; status: string; chunk_count: number; rag_names: string[]; embedding_model: string | null }[]>(
+        `/workspaces/${wsId}/retrieval/document-status`,
+        {},
+        tok,
+      ).catch(() => []),
+    ]);
+    setDatasets(ds);
+    setDeploymentCount(deps.length);
+    setWorkflowCount(wfs.length);
+    const map: Record<string, { status: string; chunk_count: number; rag_names: string[]; embedding_model: string | null }> = {};
+    for (const s of statuses) map[s.dataset_id] = s;
+    setDocStatuses(map);
+  }
 
   useEffect(() => {
     if (!token || !workspaceId) return;
-    api<Dataset[]>(`/workspaces/${workspaceId}/datasets`, {}, token)
-      .then(setDatasets)
-      .catch(() => setDatasets([]));
+    refreshSummary(workspaceId, token);
   }, [token, workspaceId]);
 
   const workspace = useMemo(
@@ -117,50 +180,34 @@ export default function Page() {
     }
   }
 
-  async function submitChat(event: FormEvent) {
-    event.preventDefault();
-    if (!prompt.trim() || !token || !workspaceId || chatBusy) return;
-    const question = prompt.trim();
-    setChatError("");
-    setChatBusy(true);
-    setMessages((current) => [
-      ...current,
-      { role: "user", content: question },
-    ]);
-    setPrompt("");
+  async function seedFullDemo() {
+    if (!token || !workspaceId || demoBusy) return;
+    setDemoBusy(true);
+    setDemoError("");
+    setDemoStatus("Seeding SQL DB, Excel, Word, PDF, Markdown, RAG index, Workflows & 4 Deployments…");
     try {
-      const response = await api<{
-        thread_id: string;
-        content: string;
-        provider: string;
-        model: string;
-      }>(
-        `/workspaces/${workspaceId}/chat`,
-        {
-          method: "POST",
-          body: JSON.stringify({
-            message: question,
-            thread_id: threadId,
-            provider: chatProvider,
-            local_only: chatProvider === "ollama",
-            include_context: true,
-          }),
-        },
-        token,
+      const seeded = await api<{
+        created_datasets: string[];
+        reused_datasets: string[];
+        rag_chunk_count: number;
+        seeded_workflows: string[];
+        seeded_agents: string[];
+      }>(`/workspaces/${workspaceId}/demo/seed`, { method: "POST" }, token);
+      setDemoStatus(
+        `Suite ready — ${seeded.created_datasets.length} new / ${seeded.reused_datasets.length} reused sources · ${seeded.rag_chunk_count} vector chunks · ${seeded.seeded_workflows.length} workflows · ${seeded.seeded_agents.length} deployments.`,
       );
-      setThreadId(response.thread_id);
-      setMessages((current) => [
-        ...current,
-        {
-          role: "assistant",
-          content: `${response.content}\n\n_${response.provider} · ${response.model}_`,
-        },
-      ]);
+      await refreshSummary(workspaceId, token);
     } catch (error) {
-      setChatError(error instanceof Error ? error.message : "Chat request failed");
+      setDemoError(error instanceof Error ? error.message : "Demo seeding failed");
+      setDemoStatus("");
     } finally {
-      setChatBusy(false);
+      setDemoBusy(false);
     }
+  }
+
+  function launchDeployment(type: DeploymentType) {
+    setLaunchType(type);
+    setPage("Deployments");
   }
 
   if (!token) {
@@ -168,11 +215,11 @@ export default function Page() {
       <main className="auth-shell">
         <section className="auth-card">
           <div className="brand-mark">◈</div>
-          <p className="eyebrow">CONNECTED KNOWLEDGE</p>
-          <h1>Think across your workspace.</h1>
-          <p className="muted">
-            MindWeave brings documents, data, relationships, and agents into one
-            reviewable workspace.
+          <p className="eyebrow">MINDWEAVE AI STUDIO</p>
+          <h1>Build, ground, and deploy AI.</h1>
+          <p className="muted small">
+            Enterprise workspace for RAG apps, custom agents, SQL/Excel analytics bots,
+            and verifiable workflows.
           </p>
           <div className="auth-toggle">
             <button
@@ -196,7 +243,7 @@ export default function Page() {
                 Full name
                 <input
                   value={fullName}
-                  onChange={(event) => setFullName(event.target.value)}
+                  onChange={(e) => setFullName(e.target.value)}
                   autoComplete="name"
                   required
                 />
@@ -206,7 +253,7 @@ export default function Page() {
               Email
               <input
                 value={email}
-                onChange={(event) => setEmail(event.target.value)}
+                onChange={(e) => setEmail(e.target.value)}
                 type="email"
                 autoComplete="email"
                 required
@@ -216,15 +263,15 @@ export default function Page() {
               Password
               <input
                 value={password}
-                onChange={(event) => setPassword(event.target.value)}
+                onChange={(e) => setPassword(e.target.value)}
                 type="password"
                 autoComplete={authMode === "signin" ? "current-password" : "new-password"}
                 required
               />
             </label>
-            {authError && <p className="error">{authError}</p>}
+            {authError && <div className="error-banner">{authError}</div>}
             <button className="primary-button" type="submit">
-              {authMode === "signin" ? "Sign in" : "Create account"}
+              {authMode === "signin" ? "Sign in to Studio" : "Create workspace account"}
             </button>
           </form>
         </section>
@@ -235,188 +282,349 @@ export default function Page() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <div className="wordmark"><span>◈</span> MindWeave</div>
-        <div className="workspace-picker">
-          <span className="muted small">WORKSPACE</span>
-          <select value={workspaceId} onChange={(event) => setWorkspaceId(event.target.value)}>
-            {workspaces.map((item) => <option value={item.id} key={item.id}>{item.name}</option>)}
-          </select>
+        <div className="wordmark">
+          <div className="wordmark-badge">◈</div>
+          <div>
+            MindWeave
+            <small>AI Studio</small>
+          </div>
         </div>
+
+        <div className="workspace-picker">
+          <label>
+            Workspace
+            <select value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+              {workspaces.map((item) => (
+                <option value={item.id} key={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+
         <nav>
           {navigation.map((section) => (
             <div className="nav-section" key={section.group}>
               <span className="nav-label">{section.group}</span>
               {section.items.map((item) => (
-                <button className={`nav-item ${page === item ? "active" : ""}`} key={item} onClick={() => setPage(item)}>
-                  <span>{icons[item]}</span>{item}
+                <button
+                  key={item.id}
+                  className={`nav-item ${page === item.id ? "active" : ""}`}
+                  onClick={() => {
+                    if (item.id === "Deployments") setLaunchType(undefined);
+                    setPage(item.id);
+                  }}
+                >
+                  <span className="nav-icon">{item.icon}</span>
+                  <span>{item.id}</span>
                 </button>
               ))}
             </div>
           ))}
         </nav>
+
         <div className="sidebar-bottom">
-          <div className="user-chip"><span className="avatar">MW</span><span><b>{workspace?.role ?? "member"}</b><small>Local workspace</small></span></div>
-          <button className="nav-item" onClick={() => { window.localStorage.removeItem("mindweave_access_token"); setToken(null); }}>↪ Sign out</button>
+          <div className="user-chip">
+            <span className="avatar">MW</span>
+            <div>
+              <b>{workspace?.role ?? "member"}</b>
+              <small>RBAC enforced</small>
+            </div>
+          </div>
+          <button
+            className="nav-item"
+            onClick={() => {
+              window.localStorage.removeItem("mindweave_access_token");
+              setToken(null);
+            }}
+          >
+            <span className="nav-icon">↪</span>
+            <span>Sign out</span>
+          </button>
         </div>
       </aside>
+
       <section className="main-area">
         <header className="topbar">
-          <div><span className="status-dot" /> Local workspace connected</div>
-          <div className="top-actions"><button className="icon-button">?</button><button className="icon-button">⌘ K</button></div>
-        </header>
-        <div className="content">
-          {page === "Home" && <Home workspace={workspace} datasets={datasets} onNavigate={setPage} />}
-          {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} busy={chatBusy} error={chatError} provider={chatProvider} setProvider={setChatProvider} />}
-          {page === "Knowledge" && <Knowledge datasets={datasets} />}
-          {page === "Data sources" && (
-            <DataSources
-              datasets={datasets}
-              token={token}
-              workspaceId={workspaceId}
-              demoBusy={demoBusy}
-              demoStatus={demoStatus}
-              demoError={demoError}
-              loadDemo={async () => {
-                if (!token || !workspaceId) return;
-                setDemoBusy(true);
-                setDemoError("");
-                setDemoStatus("Creating demo sources...");
-                try {
-                  const demoFiles = [
-                    ["Demo customers", "customers.csv"],
-                    ["Demo orders", "orders.csv"],
-                    ["Demo support tickets", "support_tickets.csv"],
-                    ["Demo vendors", "vendors.csv"],
-                    ["Vendor spend and employees", "vendor_spend_and_employees.xlsx"],
-                    ["Company policies", "company_policies.pdf"],
-                  ] as const;
-                  for (const [name, filename] of demoFiles) {
-                    setDemoStatus(`Uploading ${filename}...`);
-                    const dataset = await api<Dataset>("/workspaces/" + workspaceId + "/datasets", {
-                      method: "POST",
-                      body: JSON.stringify({
-                        name,
-                        description: "MindWeave synthetic demo source",
-                      }),
-                    }, token);
-                    const fileResponse = await fetch(`/demo/${filename}`);
-                    if (!fileResponse.ok) throw new Error(`Could not load ${filename}`);
-                    const form = new FormData();
-                    form.append("file", new File([await fileResponse.blob()], filename));
-                    await api(
-                      `/workspaces/${workspaceId}/datasets/${dataset.id}/versions`,
-                      { method: "POST", body: form },
-                      token,
-                    );
-                  }
-                  setDemoStatus("Demo workspace created. Six synthetic sources are ready.");
-                  setDatasets(await api<Dataset[]>(`/workspaces/${workspaceId}/datasets`, {}, token));
-                } catch (error) {
-                  setDemoError(error instanceof Error ? error.message : "Demo creation failed");
-                  setDemoStatus("");
-                } finally {
-                  setDemoBusy(false);
-                }
+          <div className="breadcrumb">
+            <span>{workspace?.name ?? "Workspace"}</span>
+            <span>/</span>
+            <b>{page}</b>
+          </div>
+          <div className="topbar-right">
+            <span className="status-pill">
+              <span className="status-dot" /> Local-first ready
+            </span>
+            <button
+              className="secondary-button btn-sm"
+              onClick={() => {
+                setLaunchType(undefined);
+                setPage("Deployments");
               }}
-            />
+            >
+              + Deploy
+            </button>
+          </div>
+        </header>
+
+        <div className="content">
+          {workspaceLoading ? (
+            <p className="muted" role="status">Loading Studio workspace…</p>
+          ) : !workspaceId ? (
+            <div className="panel stack">
+              <h2>Workspace unavailable</h2>
+              <div className="error-banner">{workspaceError || "No workspace found."}</div>
+              <div className="row-actions">
+                <button className="primary-button" onClick={() => setWorkspaceRetry((v) => v + 1)}>
+                  Retry
+                </button>
+                <button
+                  className="secondary-button"
+                  onClick={() => {
+                    window.localStorage.removeItem("mindweave_access_token");
+                    setToken(null);
+                  }}
+                >
+                  Sign in again
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {page === "Overview" && (
+                <div className="stack" style={{ gap: 22 }}>
+                  <div className="page-header" style={{ marginBottom: 0 }}>
+                    <div>
+                      <p className="eyebrow">AI FOUNDRY WORKSPACE</p>
+                      <h1>{workspace?.name ?? "MindWeave Studio"}</h1>
+                      <p className="muted">
+                        Deploy RAG apps, custom agents, SQL/Excel analytics bots, or multi-tool
+                        copilots—with live governance, citations, and DuckDB SQL parity.
+                      </p>
+                    </div>
+                    <div className="row-actions">
+                      <button
+                        className="secondary-button"
+                        disabled={demoBusy}
+                        onClick={seedFullDemo}
+                      >
+                        {demoBusy ? "Seeding suite…" : "Seed synthetic demo suite"}
+                      </button>
+                      <button className="primary-button" onClick={() => setPage("Chat")}>
+                        Open Chat ✦
+                      </button>
+                    </div>
+                  </div>
+
+                  {demoStatus && <div className="success-banner">{demoStatus}</div>}
+                  {demoError && <div className="error-banner">{demoError}</div>}
+
+                  <div className="metric-grid" style={{ marginBottom: 0 }}>
+                    <div className="metric">
+                      <span className="label">Connected sources</span>
+                      <strong>{datasets.length}</strong>
+                      <small>SQL, Excel, Word, PDF, MD, CSV</small>
+                    </div>
+                    <div className="metric">
+                      <span className="label">Active deployments</span>
+                      <strong>{deploymentCount}</strong>
+                      <small>RAG, Agents, SQL Bots, Hybrid</small>
+                    </div>
+                    <div className="metric">
+                      <span className="label">Saved workflows</span>
+                      <strong>{workflowCount}</strong>
+                      <small>Multi-step RAG &amp; SQL parity</small>
+                    </div>
+                    <div className="metric">
+                      <span className="label">Data boundary</span>
+                      <strong>Protected</strong>
+                      <small>Local-only enforcement active</small>
+                    </div>
+                  </div>
+
+                  <div>
+                    <h2 style={{ fontSize: 16, marginBottom: 12 }}>Deploy a capability</h2>
+                    <div className="blueprint-grid" style={{ marginBottom: 0 }}>
+                      <button className="blueprint-card" onClick={() => launchDeployment("rag")}>
+                        <div className="blueprint-icon" style={{ background: "var(--teal-soft)", color: "var(--teal)" }}>◇</div>
+                        <h3>Deploy RAG App</h3>
+                        <p>Ground a chat experience on selected Word, PDF &amp; Markdown policies with Hybrid RRF.</p>
+                        <span className="small" style={{ color: "var(--teal)", fontWeight: 700 }}>Configure RAG →</span>
+                      </button>
+                      <button className="blueprint-card" onClick={() => launchDeployment("agent")}>
+                        <div className="blueprint-icon" style={{ background: "var(--primary-soft)", color: "var(--primary)" }}>◉</div>
+                        <h3>Deploy Custom Agent</h3>
+                        <p>Set a system prompt, pick your local or cloud model, tune temperature, and test live.</p>
+                        <span className="small" style={{ color: "var(--primary)", fontWeight: 700 }}>Configure Agent →</span>
+                      </button>
+                      <button className="blueprint-card" onClick={() => launchDeployment("analytics")}>
+                        <div className="blueprint-icon" style={{ background: "var(--indigo-soft)", color: "var(--indigo)" }}>△</div>
+                        <h3>Deploy Analytics / SQL Bot</h3>
+                        <p>Query SQLite Employee DB &amp; Excel spend sheets with verified Pandas + DuckDB SQL parity.</p>
+                        <span className="small" style={{ color: "var(--indigo)", fontWeight: 700 }}>Configure SQL Bot →</span>
+                      </button>
+                      <button className="blueprint-card" onClick={() => launchDeployment("hybrid")}>
+                        <div className="blueprint-icon" style={{ background: "var(--violet-soft)", color: "var(--violet)" }}>✦</div>
+                        <h3>RAG + SQL + Tools Agent</h3>
+                        <p>Combine policy citations, SQL tables, schema inspection &amp; tools in one copilot.</p>
+                        <span className="small" style={{ color: "var(--violet)", fontWeight: 700 }}>Configure Copilot →</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {page === "Chat" && (
+                <ChatPanel key={`${token}-${workspaceId}`} token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Deployments" && (
+                <DeploymentsPanel
+                  token={token}
+                  workspaceId={workspaceId}
+                  datasets={datasets}
+                  initialType={launchType}
+                  initialMode={launchType ? "create" : "catalog"}
+                />
+              )}
+
+              {page === "Knowledge & RAG" && (
+                <KnowledgePanel datasets={datasets} token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Embedding Strategy" && (
+                <EmbeddingStrategyPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Analytics & SQL" && (
+                <PlaygroundPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Data Sources" && (
+                <div className="stack" style={{ gap: 18 }}>
+                  <div className="page-header" style={{ marginBottom: 0 }}>
+                    <div>
+                      <p className="eyebrow">DATA PLANE</p>
+                      <h1>Data Sources</h1>
+                      <p className="muted">
+                        Ingest SQL databases, Excel workbooks, Word docs, PDFs, Markdown runbooks, and CSVs.
+                      </p>
+                    </div>
+                  </div>
+                  <div className="upload-hero">
+                    <h3>One-click Synthetic Enterprise Suite</h3>
+                    <p className="small muted">
+                      Seeds Employee SQLite DB, Spend Analytics Excel, Word Policy Doc (.docx), PDF Handbook,
+                      Incident Runbook (.md), 4 linked CSVs, RAG Vector Index, 2 Workflows, 4 Deployments
+                      (RAG App, Agent, SQL Bot, Hybrid Copilot), and a Six-Way Benchmark.
+                    </p>
+                    <div className="row-actions">
+                      <button className="primary-button" disabled={demoBusy} onClick={seedFullDemo}>
+                        {demoBusy ? "Seeding…" : "Create / Refresh Synthetic Demo"}
+                      </button>
+                    </div>
+                    <p className="xs muted">
+                      Samples:{" "}
+                      {[
+                        "employee_directory.sqlite",
+                        "spend_analytics.xlsx",
+                        "company_policies.docx",
+                        "company_policies.pdf",
+                        "incident_runbook.md",
+                        "customers.csv",
+                        "orders.csv",
+                        "support_tickets.csv",
+                        "vendors.csv",
+                      ].map((filename) => (
+                        <a style={{ marginRight: 10 }} href={`/demo/${filename}`} download key={filename}>
+                          {filename}
+                        </a>
+                      ))}
+                    </p>
+                    {demoStatus && <div className="success-banner">{demoStatus}</div>}
+                    {demoError && <div className="error-banner">{demoError}</div>}
+                  </div>
+                  <SourceUpload
+                    token={token}
+                    workspaceId={workspaceId}
+                    refresh={() => refreshSummary(workspaceId, token)}
+                  />
+                  <div className="panel">
+                    <div className="panel-heading">
+                      <h3>Connected sources ({datasets.length})</h3>
+                    </div>
+                    {datasets.length ? (
+                      datasets.map((dataset) => {
+                        const es = docStatuses[dataset.id];
+                        const statusLabel =
+                          es?.status === "embedded"
+                            ? `EMBEDDED · ${es.chunk_count} chunks`
+                            : es?.status === "stale"
+                              ? "STALE"
+                              : es?.status === "building"
+                                ? "IN PROGRESS…"
+                                : es?.status === "failed"
+                                  ? "FAILED"
+                                  : es?.status === "tabular_only"
+                                    ? "TABULAR / SQL"
+                                    : "NOT EMBEDDED";
+                        const statusCls =
+                          es?.status === "embedded"
+                            ? ""
+                            : es?.status === "failed"
+                              ? "failed"
+                              : es?.status === "tabular_only"
+                                ? "not-configured"
+                                : "draft";
+                        return (
+                          <div className="source-row" key={dataset.id}>
+                            <div>
+                              <b>{dataset.name}</b>
+                              <small>
+                                {dataset.description || `Version ${dataset.version}`}
+                                {es?.rag_names?.length ? ` · RAGs: ${es.rag_names.join(", ")}` : ""}
+                              </small>
+                            </div>
+                            <span className={`status ${statusCls}`}>{statusLabel}</span>
+                            <SourceInspect dataset={dataset} token={token} workspaceId={workspaceId} />
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <p className="muted small">No data sources uploaded yet.</p>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {page === "Relationships" && (
+                <ContentHubPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Workflows" && (
+                <WorkflowsPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Evaluations & Safety" && (
+                <EvalSecurityPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Runs & Audit" && (
+                <RunsPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Models & APIs" && (
+                <ProviderPanel token={token} workspaceId={workspaceId} />
+              )}
+
+              {page === "Settings" && (
+                <SettingsPanel token={token} workspaceId={workspaceId} />
+              )}
+            </>
           )}
-          {page === "Content Hub" && <SimplePage title="Content Hub" description="Understand the structure and relationships inside your workspace." cards={["Schema overview", "Relationships", "Join paths"]} />}
-          {page === "Agents" && <SimplePage title="Agents" description="Plan safe, policy-aware tasks across your workspace." cards={["Route a task", "Tool contracts", "Execution policy"]} />}
-          {page === "Workflows" && <SimplePage title="Workflows" description="Compose repeatable knowledge and data operations." cards={["Workflow builder", "Triggers", "Scheduled runs"]} />}
-          {page === "Playground" && <SimplePage title="Playground" description="Explore analytics plans and deterministic SQL results." cards={["Analytics plan", "SQL parity", "Result preview"]} />}
-          {page === "Runs" && <SimplePage title="Runs" description="Review conversations, agent runs, and audit activity." cards={["Recent activity", "Saved results", "Security events"]} />}
-          {page === "Models & APIs" && <Models token={token} workspaceId={workspaceId} />}
-          {page === "Settings" && <SimplePage title="Settings" description="Manage workspace preferences and access." cards={["Workspace", "Members", "Preferences"]} />}
         </div>
       </section>
     </main>
   );
-}
-
-function Home({ workspace, datasets, onNavigate }: { workspace?: Workspace; datasets: Dataset[]; onNavigate: (page: Page) => void }) {
-  return <><PageHeader title={`Welcome to ${workspace?.name ?? "your workspace"}`} description="A clear place to ask, explore, and act on your connected knowledge." />
-    <div className="metric-grid"><Metric label="Data sources" value={datasets.length.toString()} /><Metric label="Knowledge status" value={datasets.length ? "Ready" : "Empty"} /><Metric label="Active mode" value="Local" /><Metric label="Privacy" value="Protected" /></div>
-    <h2>Start with a task</h2><div className="card-grid three">
-      <ActionCard icon="✦" title="Ask your workspace" text="Start a conversation with citations and retained context." action="Open chat" onClick={() => onNavigate("Chat")} />
-      <ActionCard icon="⇧" title="Connect knowledge" text="Upload a CSV, workbook, or policy document." action="Open data sources" onClick={() => onNavigate("Data sources")} />
-      <ActionCard icon="△" title="Analyze data" text="Build a validated analytics plan over approved sources." action="Open playground" onClick={() => onNavigate("Playground")} />
-    </div>
-    <h2>Workspace overview</h2><div className="panel"><div className="panel-heading"><b>What MindWeave connects</b><span className="badge">Local-first</span></div><p className="muted">Documents, spreadsheets, relationships, retrieval, analytics, and agents—kept reviewable at every step.</p></div>
-  </>;
-}
-
-function Chat({ messages, prompt, setPrompt, submit, busy, error, provider, setProvider }: { messages: Message[]; prompt: string; setPrompt: (value: string) => void; submit: (event: FormEvent) => void; busy: boolean; error: string; provider: Provider["provider"]; setProvider: (provider: Provider["provider"]) => void }) {
-  const suggestions = ["Summarize vendor spend", "Find authentication policies", "Show high-priority tickets"];
-  return <div className="chat-page"><PageHeader title="Chat" description="Ask questions across your workspace and keep the reasoning trail." /><div className="chat-layout"><div className="chat-window">{messages.length === 0 ? <div className="empty-chat"><div className="sparkle">✦</div><h2>What would you like to know?</h2><p className="muted">Ask about policies, customers, spend, employees, or connected sources.</p><div className="suggestions">{suggestions.map((item) => <button key={item} onClick={() => setPrompt(item)}>{item}</button>)}</div></div> : messages.map((message, index) => <div className={`message ${message.role}`} key={`${message.role}-${index}`}><span className="message-avatar">{message.role === "user" ? "You" : "MW"}</span><div><b>{message.role === "user" ? "You" : "MindWeave"}</b><p>{message.content}</p>{message.role === "assistant" && <small className="citation-note">Retrieved citations are included in the response context.</small>}</div></div>)}{busy && <p className="muted chat-loading">MindWeave is retrieving context and thinking…</p>}{error && <p className="error">{error}</p>}</div><form className="chat-composer" onSubmit={submit}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything about your workspace..." rows={2} /><div className="composer-footer"><label className="chat-provider">Provider<select value={provider} onChange={(event) => setProvider(event.target.value as Provider["provider"])}><option value="ollama">Ollama</option><option value="groq">Groq</option><option value="google">Google AI Studio</option><option value="huggingface">Hugging Face</option></select></label><button className="primary-button" type="submit" disabled={busy}>{busy ? "Thinking…" : "Send ↑"}</button></div></form></div></div>;
-}
-
-function Models({ token, workspaceId }: { token: string; workspaceId: string }) {
-  const [providers, setProviders] = useState<Provider[]>([]);
-  const [error, setError] = useState("");
-  const load = () => api<Provider[]>(`/workspaces/${workspaceId}/providers`, {}, token).then(setProviders).catch((e: Error) => setError(e.message));
-  useEffect(() => { if (workspaceId) load(); }, [workspaceId]);
-  return <><PageHeader title="Models & APIs" description="Configure local and hosted model providers. Keys are encrypted by the backend." />{error && <p className="error">{error}</p>}<div className="provider-grid">{providers.map((provider) => <ProviderCard key={provider.provider} provider={provider} token={token} workspaceId={workspaceId} refresh={load} />)}</div></>;
-}
-
-function ProviderCard({ provider, token, workspaceId, refresh }: { provider: Provider; token: string; workspaceId: string; refresh: () => void }) {
-  const [apiKey, setApiKey] = useState("");
-  const [model, setModel] = useState(provider.model);
-  const [baseUrl, setBaseUrl] = useState(provider.base_url);
-  const [status, setStatus] = useState("");
-  const [busy, setBusy] = useState(false);
-  async function save() {
-    setBusy(true); setStatus("");
-    try {
-      await api(`/workspaces/${workspaceId}/providers/${provider.provider}`, { method: "PUT", body: JSON.stringify({ api_key: apiKey || undefined, model, base_url: baseUrl, enabled: true }) }, token);
-      setApiKey(""); setStatus("Saved securely."); refresh();
-    } catch (error) { setStatus(error instanceof Error ? error.message : "Save failed"); } finally { setBusy(false); }
-  }
-  async function test() {
-    setBusy(true); setStatus("Testing connection…");
-    try {
-      const result = await api<{ ok: boolean; message: string }>(`/workspaces/${workspaceId}/providers/${provider.provider}/test`, { method: "POST" }, token);
-      setStatus(result.message);
-    } catch (error) { setStatus(error instanceof Error ? error.message : "Test failed"); } finally { setBusy(false); }
-  }
-  return <div className="panel provider-card"><div className="panel-heading"><div><h3>{provider.provider === "google" ? "Google AI Studio" : provider.provider === "huggingface" ? "Hugging Face Hub" : provider.provider[0].toUpperCase() + provider.provider.slice(1)}</h3><span className={`status ${provider.configured ? "" : "not-configured"}`}>{provider.configured ? "Configured" : "Not configured"}</span></div><span className="feature-icon">◎</span></div><label>Model<select value={model} onChange={(event) => setModel(event.target.value)}>{provider.models.map((item) => <option value={item} key={item}>{item}</option>)}</select></label><label>Base URL<input value={baseUrl} onChange={(event) => setBaseUrl(event.target.value)} /></label>{provider.requires_api_key && <label>API key<input value={apiKey} onChange={(event) => setApiKey(event.target.value)} type="password" placeholder={provider.configured ? "Saved — enter a replacement" : "Paste your API key"} /></label>}<div className="provider-actions"><button className="secondary-button" onClick={test} disabled={busy}>Test connection</button><button className="primary-button" onClick={save} disabled={busy}>Save</button></div>{status && <small className={status.includes("failed") || status.includes("requires") ? "error" : "success"}>{status}</small>}</div>;
-}
-
-function Knowledge({ datasets }: { datasets: Dataset[] }) {
-  return <><PageHeader title="Knowledge" description="Searchable sources, indexed content, and citation-ready context." /><div className="panel"><div className="panel-heading"><b>Connected sources</b><span className="badge">{datasets.length} sources</span></div>{datasets.length ? <div className="source-list">{datasets.map((dataset) => <div className="source-row" key={dataset.id}><span className="source-icon">▦</span><div><b>{dataset.name}</b><small>{dataset.description || "No description"}</small></div><span className="status">{dataset.status}</span></div>)}</div> : <p className="muted">Upload sources to start building workspace knowledge.</p>}</div></>;
-}
-
-function DataSources({
-  datasets,
-  token,
-  workspaceId,
-  demoBusy,
-  demoStatus,
-  demoError,
-  loadDemo,
-}: {
-  datasets: Dataset[];
-  token: string;
-  workspaceId: string;
-  demoBusy: boolean;
-  demoStatus: string;
-  demoError: string;
-  loadDemo: () => Promise<void>;
-}) {
-  return <><PageHeader title="Data sources" description="Bring files into MindWeave and inspect their profiles before use." /><div className="upload-hero"><div className="upload-icon">⇧</div><h2>Add a source</h2><p className="muted">CSV, XLSX, and PDF are supported. Files are processed locally.</p><div className="hero-actions"><button className="primary-button">Choose files</button><button className="secondary-button" disabled={demoBusy || !token || !workspaceId} onClick={loadDemo}>{demoBusy ? "Creating demo..." : "Create synthetic demo"}</button></div><p className="small muted">The demo includes customers, orders, tickets, vendors, vendor spend, employees, and policy documents.</p>{demoStatus && <p className="success">{demoStatus}</p>}{demoError && <p className="error">{demoError}</p>}</div><div className="panel"><div className="panel-heading"><b>Sources in this workspace</b></div>{datasets.length ? datasets.map((dataset) => <div className="source-row" key={dataset.id}><span className="source-icon">▦</span><div><b>{dataset.name}</b><small>Version {dataset.version} · {dataset.status}</small></div><button className="secondary-button" onClick={() => alert(`Dataset ${dataset.name} is available through the Knowledge and Content Hub pages.`)}>Inspect</button></div>) : <p className="muted">No sources yet. Create the synthetic demo to test the full ingestion flow.</p>}</div></>;
-}
-
-function SimplePage({ title, description, cards }: { title: string; description: string; cards: string[] }) {
-  return <><PageHeader title={title} description={description} /><div className="card-grid three">{cards.map((card) => <div className="panel feature-card" key={card}><div className="feature-placeholder">◇</div><h3>{card}</h3><p className="muted">This workspace surface is connected to the existing backend contracts and ready for the next interaction.</p><button className="secondary-button">Open</button></div>)}</div></>;
-}
-
-function PageHeader({ title, description }: { title: string; description: string }) {
-  return <div className="page-header"><div><p className="eyebrow">WORKSPACE</p><h1>{title}</h1><p className="muted">{description}</p></div><button className="secondary-button">⌘ K&nbsp; Command menu</button></div>;
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="metric"><span className="muted small">{label}</span><strong>{value}</strong></div>;
-}
-
-function ActionCard({ icon, title, text, action, onClick }: { icon: string; title: string; text: string; action: string; onClick: () => void }) {
-  return <div className="panel action-card"><span className="feature-icon">{icon}</span><h3>{title}</h3><p className="muted">{text}</p><button className="secondary-button" onClick={onClick}>{action} →</button></div>;
 }

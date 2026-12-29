@@ -1,5 +1,9 @@
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000/api/v1";
 
+export class ApiError extends Error {
+  constructor(message: string, public status: number) { super(message); }
+}
+
 export type Workspace = {
   id: string;
   name: string;
@@ -38,7 +42,12 @@ export async function api<T>(
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null);
-    throw new Error(body?.detail ?? `Request failed (${response.status})`);
+    const detail = typeof body?.detail === "string" ? body.detail : JSON.stringify(body?.detail);
+    throw new ApiError(
+      response.status === 401 ? "Your session has expired. Please sign in again."
+        : `${detail || "Request failed"} (${response.status}: ${path})`,
+      response.status,
+    );
   }
   return response.status === 204 ? (undefined as T) : response.json();
 }

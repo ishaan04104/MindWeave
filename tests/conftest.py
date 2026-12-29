@@ -38,8 +38,17 @@ os.environ["MINDWEAVE_STORAGE_DIR"] = str(TEST_STORAGE_DIR)
 from mindweave.backend.config import get_settings  # noqa: E402
 from mindweave.backend.database import get_engine, get_session_factory  # noqa: E402
 from mindweave.backend.main import app  # noqa: E402
+from mindweave.services.rate_limit import reset_memory_buckets  # noqa: E402
 
 _TABLES = (
+    "evaluation_runs",
+    "rag_chunk_vectors",
+    "rag_indexes",
+    "workspace_rag_configs",
+    "workflow_runs",
+    "workflows",
+    "deployed_agents",
+    "memory_facts",
     "security_events",
     "result_references",
     "conversation_messages",
@@ -93,7 +102,9 @@ def _migrated_database() -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def _clean_tables() -> Iterator[None]:
+    reset_memory_buckets(get_settings().redis_url)
     yield
+    reset_memory_buckets(get_settings().redis_url)
     with get_engine().begin() as conn:
         conn.execute(text(f"TRUNCATE TABLE {', '.join(_TABLES)} RESTART IDENTITY CASCADE"))
     _clear_storage()

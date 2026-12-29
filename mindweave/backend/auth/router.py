@@ -32,6 +32,7 @@ from mindweave.backend.schemas.auth import (
     TokenPair,
     UserPublic,
 )
+from mindweave.services.rate_limit import rate_limit
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -96,7 +97,12 @@ def _start_session(
     return _issue_tokens(user=user, session=session, settings=settings)
 
 
-@router.post("/register", response_model=TokenPair, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    response_model=TokenPair,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[rate_limit("auth:register", max_requests=60, window_seconds=60)],
+)
 def register(
     payload: RegisterRequest, request: Request, db: DbSession, settings: AppSettings
 ) -> TokenPair:
@@ -133,7 +139,11 @@ def register(
     return tokens
 
 
-@router.post("/login", response_model=TokenPair)
+@router.post(
+    "/login",
+    response_model=TokenPair,
+    dependencies=[rate_limit("auth:login", max_requests=60, window_seconds=60)],
+)
 def login(
     payload: LoginRequest, request: Request, db: DbSession, settings: AppSettings
 ) -> TokenPair:

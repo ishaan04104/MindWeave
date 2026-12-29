@@ -724,7 +724,7 @@ def test_upload_validation_errors_create_no_versions(client: TestClient) -> None
     dataset = create_dataset(client, owner, wid, "uploads")
     did = dataset["id"]
 
-    unsupported = upload(client, owner, wid, did, "notes.txt", b"hello", expect=415)
+    unsupported = upload(client, owner, wid, did, "program.exe", b"hello", expect=415)
     assert "Unsupported file type" in unsupported["detail"]
     upload(client, owner, wid, did, "legacy.xls", b"hello", expect=415)
     bad_xlsx = upload(client, owner, wid, did, "fake.xlsx", b"hello", expect=415)
