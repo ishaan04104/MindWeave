@@ -9,6 +9,7 @@ from mindweave.backend.analytics.router import router as analytics_router
 from mindweave.backend.auth.router import router as auth_router
 from mindweave.backend.datasets.router import router as datasets_router
 from mindweave.backend.health import router as health_router
+from mindweave.backend.memory.router import router as memory_router
 from mindweave.backend.relationships.router import router as relationships_router
 from mindweave.backend.retrieval.router import router as retrieval_router
 from mindweave.backend.versions.router import router as versions_router
@@ -24,3 +25,4 @@ api_router.include_router(relationships_router)
 api_router.include_router(analytics_router)
 api_router.include_router(retrieval_router)
 api_router.include_router(agents_router)
+api_router.include_router(memory_router)

@@ -21,6 +21,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from mindweave.backend.config import Settings
+from mindweave.backend.memory.service import invalidate_results_for_dataset
 from mindweave.backend.models import (
     Dataset,
     DatasetColumn,
@@ -406,6 +407,10 @@ def ingest_upload(
         discover_relationships_safe(
             db, workspace_id=dataset.workspace_id, storage_root=storage_root
         )
+        try:
+            invalidate_results_for_dataset(db, dataset.id, version_number)
+        except Exception:
+            logger.exception("Result-reference invalidation failed after upload")
         loaded = load_version_detail(db, dataset.id, version_number)
         if loaded is None:  # pragma: no cover - just committed
             raise RuntimeError("Failed to reload dataset version")

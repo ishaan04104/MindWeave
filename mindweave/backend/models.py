@@ -45,6 +45,18 @@ class WorkspaceRole(enum.StrEnum):
     VIEWER = "viewer"
 
 
+class ThreadMessageRole(enum.StrEnum):
+    USER = "user"
+    ASSISTANT = "assistant"
+    SYSTEM = "system"
+    TOOL = "tool"
+
+
+class ResultReferenceStatus(enum.StrEnum):
+    VALID = "valid"
+    INVALIDATED = "invalidated"
+
+
 class DatasetStatus(enum.StrEnum):
     REGISTERED = "registered"
     PROCESSING = "processing"
@@ -431,16 +443,102 @@ class RetrievalCitation(Base):
     table: Mapped[DatasetTable] = relationship(lazy="raise")
 
 
+class ConversationThread(TimestampMixin, Base):
+    """Workspace-scoped conversation owner and resumable thread."""
+
+    __tablename__ = "conversation_threads"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    owner_user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    title: Mapped[str] = mapped_column(String(200))
+
+    messages: Mapped[list[ConversationMessage]] = relationship(
+        back_populates="thread",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ConversationMessage.created_at",
+    )
+    results: Mapped[list[ResultReference]] = relationship(
+        back_populates="thread",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+        order_by="ResultReference.created_at",
+    )
+
+
+class ConversationMessage(Base):
+    """One bounded message in a thread; content remains workspace-local."""
+
+    __tablename__ = "conversation_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversation_threads.id", ondelete="CASCADE"), index=True
+    )
+    role: Mapped[ThreadMessageRole] = mapped_column(
+        _enum_column(ThreadMessageRole, "thread_message_role_enum"), nullable=False
+    )
+    content: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    thread: Mapped[ConversationThread] = relationship(back_populates="messages")
+
+
+class ResultReference(Base):
+    """Opaque result reference whose source versions can invalidate it."""
+
+    __tablename__ = "result_references"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    thread_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("conversation_threads.id", ondelete="CASCADE"), index=True
+    )
+    created_by_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(40))
+    source_versions: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    status: Mapped[ResultReferenceStatus] = mapped_column(
+        _enum_column(ResultReferenceStatus, "result_reference_status_enum"),
+        default=ResultReferenceStatus.VALID,
+        server_default=ResultReferenceStatus.VALID.value,
+        nullable=False,
+    )
+    invalidation_reason: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    invalidated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    thread: Mapped[ConversationThread] = relationship(back_populates="results")
+
+
 __all__ = [
     "AuthSession",
+    "ConversationMessage",
+    "ConversationThread",
     "Dataset",
     "DatasetColumn",
     "DatasetStatus",
     "DatasetTable",
     "DatasetVersion",
+    "ResultReference",
+    "ResultReferenceStatus",
     "RetrievalCitation",
     "TableKey",
     "TableRelationship",
+    "ThreadMessageRole",
     "User",
     "Workspace",
     "WorkspaceMember",
