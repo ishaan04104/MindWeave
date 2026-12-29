@@ -134,7 +134,13 @@ def _clear_session(client: ApiClient) -> None:
         _api(client, "POST", "/auth/logout")
     # ``workspace_selector`` is a live widget key here; it is cleared before the
     # selectbox is recreated on the next sign-in instead.
-    for key in ("tokens", "path_plan", "key_builder", "_active_workspace"):
+    for key in (
+        "tokens",
+        "path_plan",
+        "key_builder",
+        "_active_workspace",
+        "current_page",
+    ):
         st.session_state.pop(key, None)
 
 
@@ -175,9 +181,243 @@ def _api(client: ApiClient, method: str, path: str, *, auth: bool = True, **kwar
 
 def _complete_login(tokens: dict[str, Any]) -> None:
     st.session_state.tokens = tokens
-    for key in ("workspace_selector", "path_plan", "key_builder", "_active_workspace"):
+    for key in (
+        "workspace_selector",
+        "path_plan",
+        "key_builder",
+        "_active_workspace",
+        "current_page",
+    ):
         st.session_state.pop(key, None)
     st.rerun()
+
+
+NAVIGATION = (
+    ("Workspace", ("Home", "Chat", "Content Hub", "Knowledge")),
+    ("Build", ("Data sources", "Agents", "Workflows", "Playground")),
+    ("Operate", ("Runs", "Models & APIs", "Settings")),
+)
+
+
+def _render_brand() -> None:
+    st.markdown("## ◈ MindWeave")
+    st.caption("Your workspace for connected knowledge")
+
+
+def _render_navigation(
+    me: dict[str, Any], workspaces: list[dict[str, Any]], client: ApiClient
+) -> tuple[str, str, dict[str, Any]]:
+    by_id = {workspace["id"]: workspace for workspace in workspaces}
+    with st.sidebar:
+        _render_brand()
+        st.divider()
+        if st.session_state.get("workspace_selector") not in by_id:
+            st.session_state.pop("workspace_selector", None)
+        workspace_id = st.selectbox(
+            "Workspace",
+            list(by_id),
+            format_func=lambda wid: f"{by_id[wid]['name']}",
+            key="workspace_selector",
+        )
+        workspace = by_id[workspace_id]
+        st.caption(f"{me['full_name']} · {workspace['role']}")
+        st.divider()
+        current = st.session_state.get("current_page", "Home")
+        for group, pages in NAVIGATION:
+            st.caption(group.upper())
+            for page in pages:
+                if st.button(
+                    page,
+                    key=f"nav_{page}",
+                    type="primary" if page == current else "tertiary",
+                    width="stretch",
+                    icon={
+                        "Home": ":material/home:",
+                        "Chat": ":material/chat_bubble:",
+                        "Content Hub": ":material/folder_open:",
+                        "Knowledge": ":material/auto_awesome:",
+                        "Data sources": ":material/database:",
+                        "Agents": ":material/robot_2:",
+                        "Workflows": ":material/account_tree:",
+                        "Playground": ":material/science:",
+                        "Runs": ":material/history:",
+                        "Models & APIs": ":material/api:",
+                        "Settings": ":material/settings:",
+                    }.get(page),
+                ):
+                    st.session_state.current_page = page
+                    st.rerun()
+        st.divider()
+        st.caption(f"Connected to `{client.base_url}`")
+        if st.button("Sign out", key="sign_out_button", width="stretch"):
+            _clear_session(client)
+            st.rerun()
+    return workspace_id, st.session_state.get("current_page", "Home"), workspace
+
+
+def _page_header(title: str, description: str, *, action: str | None = None) -> bool:
+    left, right = st.columns([3, 1], vertical_alignment="bottom")
+    with left:
+        st.title(title, anchor=False)
+        st.caption(description)
+    if action:
+        return right.button(action, type="primary", width="stretch")
+    return False
+
+
+def _load_graph(client: ApiClient, workspace_id: str) -> dict[str, Any] | None:
+    try:
+        return _api(client, "GET", f"/workspaces/{workspace_id}/schema-graph")
+    except ApiError as exc:
+        st.error(exc.detail)
+        return None
+
+
+def _render_home(client: ApiClient, workspace_id: str, workspace: dict[str, Any]) -> None:
+    _page_header(
+        f"Good to see you, {workspace.get('name', 'there')}",
+        "A clear view of your workspace and the next useful action.",
+    )
+    try:
+        datasets = _api(client, "GET", f"/workspaces/{workspace_id}/datasets")
+        threads = _api(client, "GET", f"/workspaces/{workspace_id}/threads")
+        graph = _api(client, "GET", f"/workspaces/{workspace_id}/schema-graph")
+    except ApiError as exc:
+        st.error(exc.detail)
+        return
+
+    with st.container(horizontal=True):
+        st.metric("Data sources", len(datasets), border=True)
+        st.metric("Tables connected", graph["node_count"], border=True)
+        st.metric("Relationships", graph["edge_count"], border=True)
+        st.metric("Conversations", len(threads), border=True)
+
+    st.subheader("Start here", anchor=False)
+    cards = st.columns(3)
+    with cards[0], st.container(border=True):
+        st.markdown("### Upload knowledge")
+        st.caption("Bring in a CSV, workbook, or PDF and make it searchable.")
+        if st.button("Open data sources", key="home_sources", width="stretch"):
+            st.session_state.current_page = "Data sources"
+            st.rerun()
+    with cards[1], st.container(border=True):
+        st.markdown("### Ask your workspace")
+        st.caption("Search indexed content with citations and a persistent thread.")
+        if st.button("Open chat", key="home_chat", width="stretch", type="primary"):
+            st.session_state.current_page = "Chat"
+            st.rerun()
+    with cards[2], st.container(border=True):
+        st.markdown("### Explore relationships")
+        st.caption("Review discovered keys, joins, and schema connections.")
+        if st.button("Open content hub", key="home_hub", width="stretch"):
+            st.session_state.current_page = "Content Hub"
+            st.rerun()
+
+    st.subheader("Recent conversations", anchor=False)
+    if threads:
+        st.dataframe(
+            [
+                {
+                    "Title": thread["title"],
+                    "Updated": thread["updated_at"],
+                    "Created": thread["created_at"],
+                }
+                for thread in threads[:5]
+            ],
+            hide_index=True,
+            width="stretch",
+        )
+    else:
+        with st.container(border=True):
+            st.info("No conversations yet. Open Chat to start your first thread.")
+
+
+def _render_content_hub(
+    client: ApiClient, workspace_id: str, can_review: bool, can_write: bool
+) -> None:
+    _page_header(
+        "Content Hub",
+        "Browse the structure of your workspace and the content available to agents.",
+    )
+    graph = _load_graph(client, workspace_id)
+    if graph is None:
+        return
+    graph_tab, relationships_tab, paths_tab = st.tabs(["Overview", "Relationships", "Join paths"])
+    with graph_tab:
+        _render_graph_tab(client, workspace_id, graph, can_write)
+    with relationships_tab:
+        _render_relationships_tab(client, workspace_id, graph, can_review)
+    with paths_tab:
+        _render_paths_tab(client, workspace_id, graph)
+
+
+def _render_data_sources(
+    client: ApiClient, workspace_id: str, can_review: bool, can_write: bool
+) -> None:
+    _page_header(
+        "Data sources",
+        "Connect files and datasets. New versions are profiled before they become available.",
+    )
+    _render_data_tab(client, workspace_id, can_review, can_write)
+
+
+def _render_knowledge(client: ApiClient, workspace_id: str, datasets: list[dict[str, Any]]) -> None:
+    _page_header(
+        "Knowledge",
+        "Search your indexed workspace with transparent, permission-checked citations.",
+    )
+    _render_rag_tab(client, workspace_id, datasets)
+
+
+def _render_setup_page(title: str, description: str, items: list[tuple[str, str]]) -> None:
+    _page_header(title, description)
+    with st.container(border=True):
+        st.markdown("### This area is ready for configuration")
+        st.caption(
+            "The workspace shell is in place. The capabilities below are reserved for "
+            "the next provider-backed implementation."
+        )
+        for label, detail in items:
+            st.markdown(f"**{label}**  \n{detail}")
+            st.divider()
+        st.info(
+            "Nothing is running in the background and no placeholder action is "
+            "pretending to execute."
+        )
+
+
+def _render_runs(client: ApiClient, workspace_id: str, can_review: bool) -> None:
+    _page_header("Runs", "Review recent workspace activity, conversations, and security events.")
+    try:
+        threads = _api(client, "GET", f"/workspaces/{workspace_id}/threads")
+    except ApiError as exc:
+        st.error(exc.detail)
+        threads = []
+    with st.container(border=True):
+        st.subheader("Conversation history", anchor=False)
+        if threads:
+            st.dataframe(
+                [
+                    {"Title": t["title"], "Updated": t["updated_at"], "Created": t["created_at"]}
+                    for t in threads
+                ],
+                hide_index=True,
+                width="stretch",
+            )
+        else:
+            st.info("No runs or conversations have been recorded.")
+    if can_review:
+        _render_security_tab(client, workspace_id, can_review)
+
+
+def _render_settings(workspace: dict[str, Any], client: ApiClient) -> None:
+    _page_header("Settings", "Workspace identity, access, and local connection details.")
+    with st.container(border=True):
+        st.subheader("Workspace", anchor=False)
+        st.write(f"**Name:** {workspace['name']}")
+        st.write(f"**Your role:** {workspace['role']}")
+        st.write(f"**API endpoint:** `{client.base_url}`")
+        st.caption("Workspace membership and billing controls will be added in a later phase.")
 
 
 # ---------------------------------------------------------------------------
@@ -1221,7 +1461,12 @@ def _render_security_tab(client: ApiClient, workspace_id: str, can_review: bool)
 
 
 def main() -> None:
-    st.set_page_config(page_title="MindWeave", layout="wide")
+    st.set_page_config(
+        page_title="MindWeave",
+        page_icon="◈",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
     client = _client()
     _show_flash()
     if "tokens" not in st.session_state:
@@ -1239,24 +1484,7 @@ def main() -> None:
         st.info("No workspaces are available for this account.")
         return
 
-    by_id = {workspace["id"]: workspace for workspace in workspaces}
-    workspace_ids = list(by_id)
-    with st.sidebar:
-        st.header("MindWeave")
-        st.caption(f"{me['full_name']} · {me['email']}")
-        if st.session_state.get("workspace_selector") not in by_id:
-            st.session_state.pop("workspace_selector", None)
-        workspace_id = st.selectbox(
-            "Workspace",
-            workspace_ids,
-            format_func=lambda wid: f"{by_id[wid]['name']} · {by_id[wid]['role']}",
-            key="workspace_selector",
-        )
-        st.divider()
-        st.caption(f"API: {client.base_url}")
-        if st.button("Sign out", key="sign_out_button"):
-            _clear_session(client)
-            st.rerun()
+    workspace_id, page, workspace = _render_navigation(me, workspaces, client)
 
     if st.session_state.get("_active_workspace") != workspace_id:
         st.session_state["_active_workspace"] = workspace_id
@@ -1276,71 +1504,68 @@ def main() -> None:
         ):
             st.session_state.pop(key, None)
 
-    workspace = by_id[workspace_id]
     can_review = workspace["role"] in {"owner", "admin"}
     can_write = workspace["role"] in {"owner", "admin", "member"}
 
-    st.title(workspace["name"])
-    st.caption(
-        f"Signed in as {workspace['role']}. Upload data, search it locally, "
-        "plan agents, run analytics, or start a citation-first chat."
-    )
-    try:
-        graph = _api(client, "GET", f"/workspaces/{workspace_id}/schema-graph")
-    except ApiError as exc:
-        st.error(exc.detail)
-        return
-
-    (
-        graph_tab,
-        keys_tab,
-        relationships_tab,
-        paths_tab,
-        data_tab,
-        rag_tab,
-        chat_tab,
-        agents_tab,
-        analytics_tab,
-        security_tab,
-    ) = st.tabs(
-        [
-            "Schema graph",
-            "Keys",
-            "Relationships",
-            "Join paths",
-            "Data & uploads",
-            "RAG search",
-            "Chat",
-            "Agents",
-            "Analytics",
-            "Security",
-        ]
-    )
-    with graph_tab:
-        _render_graph_tab(client, workspace_id, graph, can_write)
-    with keys_tab:
-        _render_keys_tab(client, workspace_id, graph, can_review)
-    with relationships_tab:
-        _render_relationships_tab(client, workspace_id, graph, can_review)
-    with paths_tab:
-        _render_paths_tab(client, workspace_id, graph)
-    with data_tab:
-        _render_data_tab(client, workspace_id, can_review, can_write)
-    with rag_tab:
+    if page == "Home":
+        _render_home(client, workspace_id, workspace)
+    elif page == "Chat":
+        _page_header(
+            "Chat", "Ask questions and keep a readable history of your workspace conversations."
+        )
+        _render_chat_tab(client, workspace_id)
+    elif page == "Content Hub":
+        _render_content_hub(client, workspace_id, can_review, can_write)
+    elif page == "Knowledge":
         try:
             datasets = _api(client, "GET", f"/workspaces/{workspace_id}/datasets")
         except ApiError as exc:
             st.error(exc.detail)
         else:
-            _render_rag_tab(client, workspace_id, datasets)
-    with chat_tab:
-        _render_chat_tab(client, workspace_id)
-    with agents_tab:
+            _render_knowledge(client, workspace_id, datasets)
+    elif page == "Data sources":
+        _render_data_sources(client, workspace_id, can_review, can_write)
+    elif page == "Agents":
+        _page_header(
+            "Agents", "Plan safe routes for tasks using the workspace's policy boundaries."
+        )
         _render_agents_tab(client, workspace_id)
-    with analytics_tab:
+    elif page == "Playground":
+        _page_header(
+            "Playground", "Run a validated analytics plan against approved workspace data."
+        )
         _render_analytics_tab(client, workspace_id)
-    with security_tab:
-        _render_security_tab(client, workspace_id, can_review)
+    elif page == "Runs":
+        _render_runs(client, workspace_id, can_review)
+    elif page == "Models & APIs":
+        _render_setup_page(
+            "Models & APIs",
+            "Choose how MindWeave connects to model providers.",
+            [
+                ("Local inference", "Ollama configuration is not connected yet."),
+                ("Cloud providers", "Groq and Google credentials are not connected yet."),
+                (
+                    "Current behavior",
+                    "Routing, retrieval, redaction, and audit boundaries remain "
+                    "local and deterministic.",
+                ),
+            ],
+        )
+    elif page == "Workflows":
+        _render_setup_page(
+            "Workflows",
+            "Compose repeatable tasks from data, retrieval, and agent steps.",
+            [
+                ("Workflow builder", "Visual workflow execution is not implemented yet."),
+                ("Scheduled runs", "Scheduling is not connected yet."),
+                (
+                    "Available today",
+                    "Use Agents for route planning and Playground for validated analytics.",
+                ),
+            ],
+        )
+    else:
+        _render_settings(workspace, client)
 
 
 if __name__ == "__main__":
