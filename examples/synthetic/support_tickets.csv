@@ -1,0 +1,5 @@
+ticket_id,customer_id,priority,topic,resolution
+T-6001,C-1001,high,authentication,MFA reset completed
+T-6002,C-1002,medium,invoice,Invoice regenerated
+T-6003,C-1003,high,data export,Export queued for review
+T-6004,C-1004,low,training,Documentation shared

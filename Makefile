@@ -4,7 +4,7 @@ PIP := .venv/bin/pip
 COMPOSE := docker compose --env-file .env -f deployment/compose.yaml
 
 .PHONY: help setup install env db-up db-down db-status db-reset db-psql \
-	redis-build redis-up redis-down redis-status services-up services-down \
+	redis-build redis-up redis-down redis-status services-up services-down demo-data \
 	migrate migration-check revision dev ui test test-cov lint format typecheck check \
 	compose-config compose-up compose-down clean
 
@@ -62,6 +62,9 @@ redis-down: ## Stop local Redis
 
 redis-status: ## Show local Redis status
 	./scripts/redis.sh status
+
+demo-data: ## Generate fictional CSV, XLSX and PDF sources for the demo
+	$(PY) scripts/generate_synthetic_demo.py
 
 services-up: db-up redis-up ## Start PostgreSQL and Redis
 
