@@ -51,6 +51,9 @@ export default function Page() {
   const [page, setPage] = useState<Page>("Home");
   const [messages, setMessages] = useState<Message[]>([]);
   const [prompt, setPrompt] = useState("");
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoStatus, setDemoStatus] = useState("");
+  const [demoError, setDemoError] = useState("");
 
   useEffect(() => {
     const stored = window.localStorage.getItem("mindweave_access_token");
@@ -222,7 +225,58 @@ export default function Page() {
           {page === "Home" && <Home workspace={workspace} datasets={datasets} onNavigate={setPage} />}
           {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} />}
           {page === "Knowledge" && <Knowledge datasets={datasets} />}
-          {page === "Data sources" && <DataSources datasets={datasets} />}
+          {page === "Data sources" && (
+            <DataSources
+              datasets={datasets}
+              token={token}
+              workspaceId={workspaceId}
+              demoBusy={demoBusy}
+              demoStatus={demoStatus}
+              demoError={demoError}
+              loadDemo={async () => {
+                if (!token || !workspaceId) return;
+                setDemoBusy(true);
+                setDemoError("");
+                setDemoStatus("Creating demo sources...");
+                try {
+                  const demoFiles = [
+                    ["Demo customers", "customers.csv"],
+                    ["Demo orders", "orders.csv"],
+                    ["Demo support tickets", "support_tickets.csv"],
+                    ["Demo vendors", "vendors.csv"],
+                    ["Vendor spend and employees", "vendor_spend_and_employees.xlsx"],
+                    ["Company policies", "company_policies.pdf"],
+                  ] as const;
+                  for (const [name, filename] of demoFiles) {
+                    setDemoStatus(`Uploading ${filename}...`);
+                    const dataset = await api<Dataset>("/workspaces/" + workspaceId + "/datasets", {
+                      method: "POST",
+                      body: JSON.stringify({
+                        name,
+                        description: "MindWeave synthetic demo source",
+                      }),
+                    }, token);
+                    const fileResponse = await fetch(`/demo/${filename}`);
+                    if (!fileResponse.ok) throw new Error(`Could not load ${filename}`);
+                    const form = new FormData();
+                    form.append("file", new File([await fileResponse.blob()], filename));
+                    await api(
+                      `/workspaces/${workspaceId}/datasets/${dataset.id}/versions`,
+                      { method: "POST", body: form },
+                      token,
+                    );
+                  }
+                  setDemoStatus("Demo workspace created. Six synthetic sources are ready.");
+                  setDatasets(await api<Dataset[]>(`/workspaces/${workspaceId}/datasets`, {}, token));
+                } catch (error) {
+                  setDemoError(error instanceof Error ? error.message : "Demo creation failed");
+                  setDemoStatus("");
+                } finally {
+                  setDemoBusy(false);
+                }
+              }}
+            />
+          )}
           {page === "Content Hub" && <SimplePage title="Content Hub" description="Understand the structure and relationships inside your workspace." cards={["Schema overview", "Relationships", "Join paths"]} />}
           {page === "Agents" && <SimplePage title="Agents" description="Plan safe, policy-aware tasks across your workspace." cards={["Route a task", "Tool contracts", "Execution policy"]} />}
           {page === "Workflows" && <SimplePage title="Workflows" description="Compose repeatable knowledge and data operations." cards={["Workflow builder", "Triggers", "Scheduled runs"]} />}
@@ -256,8 +310,24 @@ function Knowledge({ datasets }: { datasets: Dataset[] }) {
   return <><PageHeader title="Knowledge" description="Searchable sources, indexed content, and citation-ready context." /><div className="panel"><div className="panel-heading"><b>Connected sources</b><span className="badge">{datasets.length} sources</span></div>{datasets.length ? <div className="source-list">{datasets.map((dataset) => <div className="source-row" key={dataset.id}><span className="source-icon">▦</span><div><b>{dataset.name}</b><small>{dataset.description || "No description"}</small></div><span className="status">{dataset.status}</span></div>)}</div> : <p className="muted">Upload sources to start building workspace knowledge.</p>}</div></>;
 }
 
-function DataSources({ datasets }: { datasets: Dataset[] }) {
-  return <><PageHeader title="Data sources" description="Bring files into MindWeave and inspect their profiles before use." /><div className="upload-hero"><div className="upload-icon">⇧</div><h2>Add a source</h2><p className="muted">CSV, XLSX, and PDF are supported. Files are processed locally.</p><button className="primary-button">Choose files</button></div><div className="panel"><div className="panel-heading"><b>Sources in this workspace</b></div>{datasets.map((dataset) => <div className="source-row" key={dataset.id}><span className="source-icon">▦</span><div><b>{dataset.name}</b><small>Version {dataset.version} · {dataset.status}</small></div><button className="secondary-button">Inspect</button></div>)}</div></>;
+function DataSources({
+  datasets,
+  token,
+  workspaceId,
+  demoBusy,
+  demoStatus,
+  demoError,
+  loadDemo,
+}: {
+  datasets: Dataset[];
+  token: string;
+  workspaceId: string;
+  demoBusy: boolean;
+  demoStatus: string;
+  demoError: string;
+  loadDemo: () => Promise<void>;
+}) {
+  return <><PageHeader title="Data sources" description="Bring files into MindWeave and inspect their profiles before use." /><div className="upload-hero"><div className="upload-icon">⇧</div><h2>Add a source</h2><p className="muted">CSV, XLSX, and PDF are supported. Files are processed locally.</p><div className="hero-actions"><button className="primary-button">Choose files</button><button className="secondary-button" disabled={demoBusy || !token || !workspaceId} onClick={loadDemo}>{demoBusy ? "Creating demo..." : "Create synthetic demo"}</button></div><p className="small muted">The demo includes customers, orders, tickets, vendors, vendor spend, employees, and policy documents.</p>{demoStatus && <p className="success">{demoStatus}</p>}{demoError && <p className="error">{demoError}</p>}</div><div className="panel"><div className="panel-heading"><b>Sources in this workspace</b></div>{datasets.length ? datasets.map((dataset) => <div className="source-row" key={dataset.id}><span className="source-icon">▦</span><div><b>{dataset.name}</b><small>Version {dataset.version} · {dataset.status}</small></div><button className="secondary-button" onClick={() => alert(`Dataset ${dataset.name} is available through the Knowledge and Content Hub pages.`)}>Inspect</button></div>) : <p className="muted">No sources yet. Create the synthetic demo to test the full ingestion flow.</p>}</div></>;
 }
 
 function SimplePage({ title, description, cards }: { title: string; description: string; cards: string[] }) {
