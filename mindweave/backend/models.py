@@ -30,6 +30,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from mindweave.backend.database import Base
+from mindweave.ingestion.relationships import (
+    Cardinality,
+    JoinType,
+    RelationshipStatus,
+)
 from mindweave.ingestion.types import ColumnType, Sensitivity, SourceType, TableKind
 
 
@@ -311,6 +316,93 @@ class DatasetColumn(Base):
     table: Mapped[DatasetTable] = relationship(back_populates="columns")
 
 
+class TableKey(Base):
+    """An approved key on a table version (single column or ordered composite tuple)."""
+
+    __tablename__ = "table_keys"
+    __table_args__ = (
+        UniqueConstraint("table_id", "fingerprint", name="uq_table_keys_table_fingerprint"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("workspaces.id", ondelete="CASCADE"), index=True
+    )
+    table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    # Ordered column names; composite keys preserve their order.
+    columns: Mapped[list[str]] = mapped_column(JSON, default=list)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    approved_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    approved_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+    table: Mapped[DatasetTable] = relationship(lazy="raise")
+
+
+class TableRelationship(TimestampMixin, Base):
+    """A candidate/approved/rejected join between two table versions, with evidence."""
+
+    __tablename__ = "table_relationships"
+    __table_args__ = (
+        UniqueConstraint(
+            "from_table_id",
+            "to_table_id",
+            "fingerprint",
+            name="uq_table_relationships_pair_columns",
+        ),
+        Index("ix_table_relationships_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"))
+    from_table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    to_table_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("dataset_tables.id", ondelete="CASCADE"), index=True
+    )
+    from_columns: Mapped[list[str]] = mapped_column(JSON, default=list)
+    to_columns: Mapped[list[str]] = mapped_column(JSON, default=list)
+    fingerprint: Mapped[str] = mapped_column(String(64))
+    cardinality: Mapped[Cardinality] = mapped_column(
+        _enum_column(Cardinality, "relationship_cardinality_enum"), nullable=False
+    )
+    join_type: Mapped[JoinType] = mapped_column(
+        _enum_column(JoinType, "relationship_join_type_enum"),
+        default=JoinType.LEFT,
+        server_default=JoinType.LEFT.value,
+        nullable=False,
+    )
+    status: Mapped[RelationshipStatus] = mapped_column(
+        _enum_column(RelationshipStatus, "relationship_status_enum"),
+        default=RelationshipStatus.PROPOSED,
+        server_default=RelationshipStatus.PROPOSED.value,
+        nullable=False,
+    )
+    ambiguous: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false(), nullable=False
+    )
+    ambiguity_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    score: Mapped[float] = mapped_column(Float, nullable=False)
+    evidence: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    decided_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+
+    from_table: Mapped[DatasetTable] = relationship(foreign_keys=[from_table_id], lazy="raise")
+    to_table: Mapped[DatasetTable] = relationship(foreign_keys=[to_table_id], lazy="raise")
+
+
 __all__ = [
     "AuthSession",
     "Dataset",
@@ -318,6 +410,8 @@ __all__ = [
     "DatasetStatus",
     "DatasetTable",
     "DatasetVersion",
+    "TableKey",
+    "TableRelationship",
     "User",
     "Workspace",
     "WorkspaceMember",

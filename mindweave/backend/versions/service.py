@@ -28,6 +28,7 @@ from mindweave.backend.models import (
     DatasetTable,
     DatasetVersion,
 )
+from mindweave.backend.relationships.service import discover_relationships_safe
 from mindweave.ingestion.parquet import write_rejected_rows_parquet, write_table_parquet
 from mindweave.ingestion.runner import (
     MEDIA_TYPES,
@@ -400,6 +401,11 @@ def ingest_upload(
                 had_active=had_active,
             )
 
+        # The new version is active; propose joins against the other active tables.
+        # Discovery failures are logged and never fail an otherwise valid upload.
+        discover_relationships_safe(
+            db, workspace_id=dataset.workspace_id, storage_root=storage_root
+        )
         loaded = load_version_detail(db, dataset.id, version_number)
         if loaded is None:  # pragma: no cover - just committed
             raise RuntimeError("Failed to reload dataset version")

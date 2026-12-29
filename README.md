@@ -3,7 +3,7 @@
 A conversational platform for documents, spreadsheets and databases — *from a question to a verifiable answer*.
 
 This repository implements the **MindWeave Implementation Guide (v1.0)** phase by phase.
-Current status: **Phase 02 — Ingestion** is complete (see [Phase roadmap](#phase-roadmap)).
+Current status: **Phase 03 — Relationships** is complete (see [Phase roadmap](#phase-roadmap)).
 
 ---
 
@@ -13,8 +13,8 @@ Current status: **Phase 02 — Ingestion** is complete (see [Phase roadmap](#pha
 |------:|-------------|--------|
 | 01 | Foundation: FastAPI, authentication, PostgreSQL, Docker artifacts. Two workspaces cannot see each other's datasets. | ✅ Complete |
 | 02 | Ingestion: parse a workbook and a PDF; lineage, types, permissions, rejected rows | ✅ Complete |
-| 03 | Relationships: schema graph, approve a key, reject an ambiguous join | ⏳ Next |
-| 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | Planned |
+| 03 | Relationships: schema graph, approve a key, reject an ambiguous join | ✅ Complete |
+| 04 | Analytics: execute the page-7 JSON plan through an allowlisted Pandas registry | ⏳ Next |
 | 05 | SQL: same plan against a read-only database, prove result parity | Planned |
 | 06 | Retrieval: retrieval advisor, six-way benchmark, citation viewer | Planned |
 | 07 | Agents: LangGraph, MCP and provider routing with failure handling | Planned |
@@ -30,29 +30,40 @@ datasets — see `tests/integration/test_dataset_isolation.py`.
 **Phase 02 exit condition (verified by tests):** parse a workbook and a PDF and record lineage,
 types, permissions and rejected rows — see `tests/integration/test_ingestion.py`.
 
+**Phase 03 exit condition (verified by tests):** render a schema graph, approve a key and reject an
+ambiguous join — see `tests/integration/test_relationships.py` and the Streamlit UI in
+`frontend/app.py`.
+
 ---
 
-## Architecture (Phase 02)
+## Architecture (Phase 03)
 
 ```
-Browser / API client
-        │  HTTPS + JWT bearer token · multipart upload
-        ▼
+Streamlit UI (frontend/app.py, port 8501)      Direct API clients / Swagger UI
+        │  httpx + JWT bearer token                    │
+        └──────────────────┬────────────────────────────┘
+                           ▼
 FastAPI (mindweave/backend)  ──  SQLAlchemy 2.0 + Alembic  ──►  PostgreSQL 16 (+ pgvector)
-   auth · workspaces · datasets · versions · health               var/pgdata (local cluster)
+   auth · workspaces · datasets · versions · relationships        var/pgdata (local cluster)
+   · keys · schema graph · join paths · health
         │
         ├──  Ingestion pipeline (mindweave/ingestion, in-process, local-only)
         │      register → inspect → extract → classify → profile → persist → publish
         │      XLSX (openpyxl) · CSV (csv) · PDF (PyMuPDF) → typed Parquet (PyArrow)
         │      var/storage/{uploads,parquet,rejected}/<workspace>/<dataset>/v<n>/
         │
+        ├──  Relationship discovery + planning (mindweave/ingestion/relationships.py)
+        │      candidate joins from profiles & Parquet values → approval → NetworkX paths
+        │      pure-Python SVG schema graph (mindweave/ingestion/graph_render.py)
+        │
         └──  Redis 8 (health check today; cache from Phase 08)
 ```
 
 - **Package layout** follows the guide: `mindweave/backend` (API, auth, config, schemas, ORM models),
   `mindweave/security` (access control), `mindweave/ingestion` (parsers, profiling, local
-  sensitive-column classification, Parquet writer and storage layout), plus placeholder packages
-  for `analytics`, `retrieval`, `gateway`, `agents`, `services`, `ml`, `evaluation`.
+  sensitive-column classification, Parquet writer, storage layout, relationship discovery and
+  graph rendering), plus placeholder packages for `analytics`, `retrieval`, `gateway`, `agents`,
+  `services`, `ml`, `evaluation`. The Streamlit client lives in `frontend/`.
 - **Trust boundaries** are enforced in application code: every request verifies the session,
   every workspace route re-checks membership and role, and every dataset query is scoped by
   `workspace_id`. Non-members receive `404` so workspace existence is not disclosed.
@@ -77,7 +88,13 @@ make migrate      # apply Alembic migrations
 make redis-build  # one-time Redis build from source (~1 min)
 make redis-up     # start Redis on 127.0.0.1:6379
 make dev          # API + Swagger UI at http://127.0.0.1:8000/docs
+make ui           # Streamlit UI at http://127.0.0.1:8501 (leave `make dev` running)
 ```
+
+The Streamlit UI signs in (or registers), selects a workspace and exposes tabs for the schema
+graph (with SVG download and rediscovery), key approval/revocation, relationship review, approved
+join-path planning, and dataset/version uploads. It talks to the API over HTTP; set
+`MINDWEAVE_API_URL` to point it elsewhere (default `http://127.0.0.1:8000/api/v1`).
 
 Verify everything:
 
@@ -98,6 +115,7 @@ and later deployment:
 | PostgreSQL 16.2 + pgvector 0.6.2 | Bundled `pgserver` binaries, project-local cluster in `var/pgdata` | ~40–80 MB |
 | Redis 8.12 | Binary built from source into `.tools/redis` | ~5–15 MB |
 | FastAPI / Uvicorn | `.venv` | ~80–120 MB |
+| Streamlit UI (optional, `make ui`) | `.venv` | ~100–180 MB |
 
 For later phases: run Ollama on the host with one of the small models already pulled
 (`qwen2.5:1.5b`, `llama3.2:1b`, `gemma3:1b`), limit background workers to one job at a time,
@@ -179,14 +197,22 @@ Interactive docs: `/docs` · OpenAPI: `/openapi.json`.
 | `GET` | `/workspaces/{workspace_id}/datasets/{dataset_id}/versions` | member | List versions, newest first |
 | `GET` | `/workspaces/{workspace_id}/datasets/{dataset_id}/versions/{version}` | member | Version detail with tables, columns and profiles |
 | `POST` | `/workspaces/{workspace_id}/datasets/{dataset_id}/versions/{version}/review` | admin+ | Set `{"external_processing_allowed": bool}`; records reviewer + time |
+| `GET` | `/workspaces/{workspace_id}/schema-graph` | member | Active tables (columns, keys) and relationships as JSON |
+| `GET` | `/workspaces/{workspace_id}/schema-graph/render` | member | Standalone SVG rendering of the schema graph (`image/svg+xml`) |
+| `POST` | `/workspaces/{workspace_id}/relationships/discover` | member+ | Rescan active tables for candidate joins; existing decisions are kept |
+| `GET` | `/workspaces/{workspace_id}/relationships?status=` | member | List relationships, optionally filtered by `proposed`/`approved`/`rejected` |
+| `POST` | `/workspaces/{workspace_id}/relationships/{relationship_id}/review` | admin+ | `{"decision": "approve" \| "reject", "join_type"?, "note"?}`; approval revalidates the target and records approver + schema versions |
+| `GET` | `/workspaces/{workspace_id}/join-paths?source_table_id=&target_table_id=` | member | Plan approved join paths with NetworkX (`resolved` / `ambiguous` / `none` / `rejected`) |
+| `POST` / `GET` | `/workspaces/{workspace_id}/keys` | admin+ / member | Approve an ordered key tuple (`{"table_id", "columns"}`) / list approved keys |
+| `DELETE` | `/workspaces/{workspace_id}/keys/{key_id}` | admin+ | Revoke an approved key |
 
 **Roles and permissions**
 
 | Permission | owner | admin | member | viewer |
 |---|:---:|:---:|:---:|:---:|
-| Read workspace, members, datasets, versions | ✅ | ✅ | ✅ | ✅ |
-| Register / edit datasets, upload versions | ✅ | ✅ | ✅ | — |
-| Delete datasets, review versions | ✅ | ✅ | — | — |
+| Read workspace, members, datasets, versions, schema graph, keys, relationships, join paths | ✅ | ✅ | ✅ | ✅ |
+| Register / edit datasets, upload versions, run relationship discovery | ✅ | ✅ | ✅ | — |
+| Delete datasets, review versions, approve/revoke keys and relationships | ✅ | ✅ | — | — |
 | Update workspace, manage members | ✅ | ✅ | — | — |
 | Delete workspace | ✅ | — | — | — |
 
@@ -196,7 +222,9 @@ Revoking a membership or changing a role takes effect on the very next request.
 **Status codes**: `401` missing/invalid/expired token or revoked session · `403` member without
 the required role, or disabled account · `404` resource missing *or belonging to a workspace you
 are not a member of* · `409` conflicts (duplicate email, duplicate dataset name, duplicate
-membership, identical file already uploaded to the dataset, reviewing a non-processed version) ·
+membership, identical file already uploaded to the dataset, reviewing a non-processed version,
+approving a join whose target is no longer unique or whose tables were superseded by a newer
+version) ·
 `413` upload exceeds `MINDWEAVE_MAX_UPLOAD_BYTES` · `415` unsupported extension or content
 signature mismatch (e.g. text renamed to `.xlsx`) · `422` validation errors (unknown fields are
 rejected everywhere; empty uploads are rejected here).
@@ -269,12 +297,96 @@ workspace removes every dataset's storage.
 
 ---
 
+## Relationships, keys and join planning (Phase 03)
+
+**Active schema.** Only the current version of each dataset is considered when its status is
+`ready` or `needs_review` and `datasets.version` points at it. Its `data` tables are graph nodes;
+`document` tables (PDF `pages`) stay readable in version detail but do not take part in joins.
+Uploading a new version supersedes the old version's tables, keys and relationships from the
+active schema (the old rows remain for history); discovery runs again over the new active schema.
+Rejected relationships are never reopened, and unchanged active candidates keep their existing
+decision, evidence and approver.
+
+**Discovery** runs automatically after every successful upload and on demand via
+`POST …/relationships/discover`. Candidate joins are produced from profiles *and* the actual
+Parquet values — names alone never create a join:
+
+- Both directions are evaluated; at most one orientation is proposed per column pair, preferring
+  the larger source table then a deterministic table-id tie-break.
+- Types must match exactly among `integer`, `string`, `decimal`, `date` and `datetime` (booleans,
+  mixed and empty columns are ignored). Booleans/mixed/empty are never join keys.
+- The target column must be physically unique: `null_count + distinct_count == row_count`,
+  distinct > 0, re-checked from the values. Source columns must be non-null for the overlap test.
+- Name scoring normalises names (camelCase → snake_case, case-insensitive); an exact non-generic
+  name scores `1.0`. Generic target names (`id`, `code`, `key`, `uuid`, `no`, `number`, `name`)
+  only match a table-qualified source column such as `department_id` → `departments.id` or
+  `department_id` → `departments.code`, scoring `0.85`. A bare `id`, `code` or `name` never matches.
+- The candidate's source distinct values must overlap the target by at least 50%; the overall score
+  is `0.60 × overlap + 0.25 × name_score + 0.15 × target_unique`.
+- Cardinality is `one_to_one` when source values are unique, otherwise `many_to_one`. Discovery
+  never proposes `many_to_many`.
+- **Ambiguity**: if a source column (`from_table`, `from_column`) has more than one non-rejected
+  candidate target, every affected relationship is flagged `ambiguous` with a reason. Flags are
+  recomputed after discovery and after every approval/rejection.
+
+**Review evidence** is stored per relationship as JSON: source/target row, null, non-null, distinct
+and duplicate counts, matched/unmatched distinct keys and rows, overlap fraction, name match and
+score, types, target uniqueness, unmatched-key examples and duplicate-target examples. Example
+values are masked to `***` whenever either column is `sensitive` or `needs_review`; otherwise they
+are truncated to 48 characters.
+
+**Approving a relationship** (`admin+`) records the join type (`left` default, `inner`, `right`
+or `full`), the approver and the schema versions the decision was made against. Approval revalidates
+from Parquet that the target is still unique — a non-unique target is refused with `409` and the
+message names the many-to-many join — and refuses tables superseded by a newer version (`409`).
+Unknown columns return `422`. `join_type` is rejected (`422`) when rejecting. Rejecting is allowed
+from any non-approved state and is how an ambiguous candidate is dismissed; a rejected candidate
+can later be re-approved explicitly.
+
+**Declared keys** (`POST /keys`, `admin+`) store an ordered column tuple and a SHA-256 fingerprint
+(unique per table). Validation loads the Parquet data and requires at least one column, at least one
+row, no nulls in any key column and no duplicate tuples. Single-column profile candidates are
+offered as shortcuts in the UI, but every approval goes through the same validation. Revoking a
+key (`DELETE /keys/{key_id}`) is immediate and does not remove existing relationships.
+
+**Join-path planning** (`GET /join-paths`) builds a NetworkX `MultiGraph` from approved relationships
+only, treats tables as nodes and relationship ids as edge keys, and finds shortest paths (up to 5,
+at most 8 hops). It returns:
+
+| Status | Meaning |
+|---|---|
+| `resolved` | exactly one shortest approved path |
+| `ambiguous` | two or more approved shortest paths — the caller must ask which join is meant |
+| `rejected` | a shortest approved path includes an unbounded `many_to_many` relationship (approval refuses non-unique targets, so this only arises from legacy or DB-seeded rows) |
+| `none` | no approved path connects the tables |
+
+Each step reports direction (`forward`/`reverse`), columns on both sides, join type and effective
+cardinality; reversing a `many_to_one` step yields `one_to_many` (and vice versa), and columns are
+swapped accordingly.
+
+**Graph rendering** (`GET …/schema-graph/render`) is pure Python + SVG with no CDN or JavaScript:
+a deterministic spring layout (`seed=17`), table cards showing up to 12 columns plus `+N more`, key
+and sensitivity/review badges, curved edges styled by status (approved green solid, proposed blue
+dashed, ambiguous orange dashed, rejected grey dotted), arrow markers, a legend and an empty-state
+message. All user-supplied text is XML-escaped. The Streamlit UI embeds the SVG in an iframe and
+offers it as a download.
+
+**Streamlit UI** (`frontend/app.py`, `make ui`): sign in/register, workspace selector, and tabs for
+Schema graph (metrics, SVG, rediscovery, table overview), Keys (approve candidates or build an
+ordered tuple, revoke), Relationships (status filter, masked evidence, join type + note, approve /
+reject), Join paths (source/target pickers and per-step plan) and Data & uploads (create datasets,
+upload versions, inspect tables/columns/review `needs_review` versions). It is a thin `httpx` client
+of the same public API and stores tokens only in Streamlit session state.
+
+---
+
 ## Database schema
 
 Migrations:
 
 - `mindweave/backend/migrations/versions/20261229_48059bc6a0d0_initial_foundation_schema.py`
 - `mindweave/backend/migrations/versions/20261229_066c6feaab73_dataset_versions_and_ingestion_profiles.py`
+- `mindweave/backend/migrations/versions/20261229_0bd63c906dc9_schema_keys_and_relationships.py`
 
 | Table | Purpose |
 |---|---|
@@ -286,6 +398,8 @@ Migrations:
 | `dataset_versions` | one immutable upload: dataset, version, status, source type/filename/media type/size, SHA-256 fingerprint, relative raw path, row/table/page/rejected counts, `external_processing_allowed`, error, uploader, reviewer + time, timestamps; unique `(dataset_id, version)` |
 | `dataset_tables` | parsed sheet / CSV / PDF `pages`: version, ordinal, name, kind (`data` / `document`), counts, relative Parquet + rejected-row paths, warnings; unique `(version_id, name)` |
 | `dataset_columns` | profile per column: table, ordinal, name, inferred type, nullable, null count/rate, distinct count, candidate key, role, allowed aggregations, stats JSON, sensitivity + reason |
+| `table_keys` | approved key per table: ordered `columns` JSON, SHA-256 `fingerprint`, approver + time, timestamps; unique `(table_id, fingerprint)` |
+| `table_relationships` | directed candidate/approved/rejected join between two tables: ordered `from_columns`/`to_columns` JSON, `fingerprint`, cardinality, join type, status, ambiguity flag/reason, score, evidence JSON, decider + time + note, timestamps; unique `(from_table_id, to_table_id, fingerprint)`, cascade on table delete |
 
 All enum-like columns are `VARCHAR` + named `CHECK` constraints (no PostgreSQL enum types), so
 adding values is a simple constraint change. `alembic check` must stay clean.
@@ -309,16 +423,20 @@ make check         # all of the above
 ```
 
 - **Unit tests** (`tests/unit`): password hashing, access-token claims/expiry/tampering, refresh
-  token hashing, RBAC permission matrix, plus pure ingestion tests for type inference/statistics,
+  token hashing, RBAC permission matrix, pure ingestion tests for type inference/statistics,
   sensitivity rules, header sanitisation, XLSX/CSV/PDF parsers and limits, storage path safety
-  and Parquet round-trips.
+  and Parquet round-trips, plus relationship tests for name normalisation, evidence masking,
+  candidate scoring/ambiguity, key validation, join-path planning and SVG rendering.
 - **Integration tests** (`tests/integration`) run against a real PostgreSQL `mindweave_test`
   database whose schema is rebuilt from the Alembic migrations once per session and truncated
   between tests (storage goes to a throwaway temp directory). They cover auth flows, workspace
-  roles, member management, dataset rules, cross-workspace isolation, and ingestion: XLSX/CSV/PDF
+  roles, member management, dataset rules, cross-workspace isolation, ingestion (XLSX/CSV/PDF
   uploads, lineage + profiles, typed Parquet + rejected rows, dedupe, failed-version lifecycle,
-  sensitive/review gate, upload validation/limits, permissions and storage cleanup.
-  `test_models_match_migrations` keeps ORM models and the migration history in sync.
+  sensitive/review gate, upload validation/limits, permissions and storage cleanup) and
+  relationships (auto-discovery on upload, graph JSON + SVG, composite/single keys, ambiguous
+  review, rejection/re-approval, path planning, supersession, permissions, workspace isolation and
+  cascade cleanup). `test_models_match_migrations` keeps ORM models and the migration history in
+  sync.
 - **CI** (`.github/workflows/ci.yml`): GitHub Actions runs Ruff, strict mypy, `alembic upgrade
   head` + `alembic check`, and pytest against `pgvector/pgvector:pg16` + `redis:7-alpine`
   service containers.
@@ -357,7 +475,15 @@ make compose-down
 - Scanned PDFs are detected and flagged `needs_review`; OCR is not performed yet.
 - Sensitive-column detection is a **local heuristic** (header rules + value patterns); it is a
   safety default, not a compliance certification — admins review uncertain versions.
-- No UI yet; Streamlit is planned as the first client (CORS already allows port 8501).
+- The Streamlit UI is a local first client (one process, session-state tokens); a richer
+  multi-user web front end is future work. It must be started separately with `make ui`.
+- Relationship discovery is a local heuristic over profiles and exact value overlap; it does not
+  infer fuzzy/string-normalised joins, cross-type casts, composite-column joins, or joins involving
+  `document` (PDF) tables. `page`/`char_count` columns are therefore not proposed as keys.
+- Join paths cover the current active schema only; paths through retired versions or rejected
+  relationships are not considered. Planning is bounded to 8 hops and 5 reported paths.
+- Raw-value previews of table rows are still not exposed by the API; evidence exposes counts and
+  masked examples only.
 - No rate limiting on login/refresh yet; hardening and audit logging come with Phase 09.
 - Redis is only used by the health check until the cache lands in Phase 08.
 - JWT uses HS256 with one shared secret (single-service deployment); revisit for multi-service.
@@ -367,10 +493,13 @@ make compose-down
 ```
 mindweave/
   backend/        FastAPI app, config, database, ORM models, auth, workspaces, datasets, versions, schemas
+    relationships/ schema graph, keys, discovery/review and join-path service + router
     migrations/   Alembic environment and versions
   security/       workspace access control (roles → permissions)
-  ingestion/      XLSX/CSV/PDF parsers, profiling, sensitivity rules, Parquet writer, storage layout
+  ingestion/      XLSX/CSV/PDF parsers, profiling, sensitivity rules, Parquet writer, storage layout,
+                  relationship discovery/planning (relationships.py) and SVG rendering (graph_render.py)
   analytics/ retrieval/ gateway/ agents/ services/ ml/ evaluation/   (later phases)
+frontend/         Streamlit UI (app.py)
 scripts/          db.sh (PostgreSQL), redis.sh, build-redis.sh
 tests/            unit/ and integration/
 deployment/       Dockerfile, compose.yaml, entrypoint.sh
@@ -378,8 +507,7 @@ deployment/       Dockerfile, compose.yaml, entrypoint.sh
 alembic.ini · pyproject.toml · Makefile · .env.example · requirements.lock
 ```
 
-## Next: Phase 03 — Relationships
+## Next: Phase 04 — Analytics
 
-Build the schema graph across datasets and versions, propose candidate keys and joins from
-column profiles (types, overlap, naming), and let workspace members approve keys/joins or reject
-ambiguous ones — with relationship decisions recorded per version.
+Execute the guide's page-7 JSON plan through an allowlisted Pandas registry against typed Parquet
+tables, with typed parameters, row/column limits and no arbitrary code execution.

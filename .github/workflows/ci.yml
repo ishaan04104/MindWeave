@@ -54,8 +54,8 @@ jobs:
 
       - name: Lint and format check (Ruff)
         run: |
-          ruff check mindweave tests
-          ruff format --check mindweave tests
+          ruff check mindweave tests frontend
+          ruff format --check mindweave tests frontend
 
       - name: Type-check (mypy, strict)
         run: mypy
