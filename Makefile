@@ -85,7 +85,7 @@ revision: ## Autogenerate a migration: make revision m="message"
 	.venv/bin/alembic revision --autogenerate -m "$(m)"
 
 dev: ## Run the API with auto-reload on http://127.0.0.1:8000
-	.venv/bin/uvicorn mindweave.backend.main:app --reload --host 127.0.0.1 --port 8000
+	.venv/bin/uvicorn mindweave.backend.main:app --reload --reload-dir mindweave --host 127.0.0.1 --port 8000
 
 ui: web ## Run the product UI on http://127.0.0.1:5173 (start `make dev` first)
 
