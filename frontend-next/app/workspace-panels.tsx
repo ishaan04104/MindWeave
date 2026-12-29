@@ -902,38 +902,148 @@ export function RunsPanel({ token, workspaceId }: { token: string; workspaceId: 
 }
 
 export function SettingsPanel({ token, workspaceId }: { token: string; workspaceId: string }) {
+  const root = `/workspaces/${workspaceId}/members`;
   const [members, setMembers] = useState<
     { user_id: string; email: string; full_name: string; role: string }[]
   >([]);
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteRole, setInviteRole] = useState<"viewer" | "member" | "admin">("member");
+  const [status, setStatus] = useState("");
   const [error, setError] = useState("");
+
+  async function load() {
+    setMembers(await api(root, {}, token));
+  }
+
   useEffect(() => {
-    api<{ user_id: string; email: string; full_name: string; role: string }[]>(
-      `/workspaces/${workspaceId}/members`,
-      {},
-      token,
-    )
-      .then(setMembers)
-      .catch((e: Error) => setError(e.message));
+    load().catch((e: Error) => setError(e.message));
   }, [workspaceId, token]);
+
+  async function addMember(e: React.FormEvent) {
+    e.preventDefault();
+    if (!inviteEmail.trim()) return;
+    setError("");
+    setStatus("");
+    try {
+      await api(
+        root,
+        {
+          method: "POST",
+          body: JSON.stringify({ email: inviteEmail.trim(), role: inviteRole }),
+        },
+        token,
+      );
+      setInviteEmail("");
+      setStatus(`Added member as ${inviteRole}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add member");
+    }
+  }
+
+  async function changeRole(userId: string, role: string) {
+    setError("");
+    setStatus("");
+    try {
+      await api(
+        `${root}/${userId}`,
+        { method: "PATCH", body: JSON.stringify({ role }) },
+        token,
+      );
+      setStatus(`Updated role to ${role}.`);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Role update failed (admin+ required)");
+    }
+  }
+
+  async function removeMember(userId: string) {
+    setError("");
+    setStatus("");
+    try {
+      await api(`${root}/${userId}`, { method: "DELETE" }, token);
+      setStatus("Member removed.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Remove failed (admin+ required)");
+    }
+  }
+
   return (
     <div className="stack" style={{ gap: 18 }}>
       <div className="page-header" style={{ marginBottom: 4 }}>
         <div>
           <p className="eyebrow">ACCESS</p>
           <h1>Settings</h1>
-          <p className="muted">Workspace members and role-based access control.</p>
+          <p className="muted">Workspace members and role-based access control (RBAC).</p>
         </div>
       </div>
-      {error && <p className="error">{error}</p>}
-      <section className="panel">
-        <h3>Members</h3>
+      {status && <div className="success-banner">{status}</div>}
+      {error && <div className="error-banner">{error}</div>}
+
+      <section className="panel stack" style={{ gap: 12 }}>
+        <div>
+          <h3>Invite &amp; Assign Role</h3>
+          <p className="xs muted">
+            User must already have a MindWeave account. Owners and admins can assign{" "}
+            <code>viewer</code> (read-only), <code>member</code> (build &amp; run), or{" "}
+            <code>admin</code> (manage members, reviews &amp; audit).
+          </p>
+        </div>
+        <form onSubmit={addMember} className="row-actions">
+          <input
+            type="email"
+            required
+            style={{ flex: "1 1 240px" }}
+            placeholder="teammate@company.com"
+            value={inviteEmail}
+            onChange={(e) => setInviteEmail(e.target.value)}
+          />
+          <select
+            style={{ width: 140 }}
+            value={inviteRole}
+            onChange={(e) => setInviteRole(e.target.value as "viewer" | "member" | "admin")}
+          >
+            <option value="viewer">viewer</option>
+            <option value="member">member</option>
+            <option value="admin">admin</option>
+          </select>
+          <button className="primary-button" type="submit">
+            Add Member
+          </button>
+        </form>
+      </section>
+
+      <section className="panel stack" style={{ gap: 6 }}>
+        <h3>Members ({members.length})</h3>
         {members.map((m) => (
           <div className="source-row" key={m.user_id}>
             <div>
               <b>{m.full_name}</b>
               <small>{m.email}</small>
             </div>
-            <span className="status">{m.role}</span>
+            {m.role === "owner" ? (
+              <span className="status">owner</span>
+            ) : (
+              <div className="row-actions">
+                <select
+                  style={{ width: 120, padding: "4px 8px", fontSize: 12 }}
+                  value={m.role}
+                  onChange={(e) => changeRole(m.user_id, e.target.value)}
+                >
+                  <option value="viewer">viewer</option>
+                  <option value="member">member</option>
+                  <option value="admin">admin</option>
+                </select>
+                <button
+                  type="button"
+                  className="danger-button btn-sm"
+                  onClick={() => removeMember(m.user_id)}
+                >
+                  Remove
+                </button>
+              </div>
+            )}
           </div>
         ))}
       </section>

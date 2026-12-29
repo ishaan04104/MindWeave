@@ -111,17 +111,15 @@ pre, code {
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.35);
 }
 .brand-mark {
-  width: 40px;
-  height: 40px;
+  width: 56px;
+  height: 36px;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--primary), var(--teal));
-  color: #fff;
+  background: transparent;
   display: grid;
   place-items: center;
-  font-size: 20px;
-  font-weight: 800;
-  margin-bottom: 20px;
+  margin-bottom: 16px;
 }
+.brand-mark img { width: 100%; height: 100%; object-fit: contain; }
 .auth-card h1 { font-size: 28px; margin: 6px 0 8px; }
 .auth-toggle {
   display: grid;
@@ -180,15 +178,15 @@ pre, code {
   color: #fff;
 }
 .wordmark-badge {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: linear-gradient(135deg, #3b82f6, #14b8a6);
+  width: 36px;
+  height: 24px;
+  border-radius: 6px;
+  background: transparent;
   display: grid;
   place-items: center;
-  font-size: 14px;
-  color: #fff;
+  flex-shrink: 0;
 }
+.wordmark-badge img { width: 100%; height: 100%; object-fit: contain; }
 .wordmark small {
   display: block;
   font-size: 10px;

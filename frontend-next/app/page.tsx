@@ -214,7 +214,9 @@ export default function HomePage() {
     return (
       <main className="auth-shell">
         <section className="auth-card">
-          <div className="brand-mark">◈</div>
+          <div className="brand-mark">
+            <img src="/mindweave-logo.png" alt="MindWeave logo" />
+          </div>
           <p className="eyebrow">MINDWEAVE AI STUDIO</p>
           <h1>Build, ground, and deploy AI.</h1>
           <p className="muted small">
@@ -283,7 +285,9 @@ export default function HomePage() {
     <main className="app-shell">
       <aside className="sidebar">
         <div className="wordmark">
-          <div className="wordmark-badge">◈</div>
+          <div className="wordmark-badge">
+            <img src="/mindweave-logo.png" alt="MindWeave logo" />
+          </div>
           <div>
             MindWeave
             <small>AI Studio</small>
