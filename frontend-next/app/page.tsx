@@ -63,6 +63,7 @@ export default function Page() {
   const [threadId, setThreadId] = useState<string | null>(null);
   const [chatBusy, setChatBusy] = useState(false);
   const [chatError, setChatError] = useState("");
+  const [chatProvider, setChatProvider] = useState<Provider["provider"]>("ollama");
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoStatus, setDemoStatus] = useState("");
   const [demoError, setDemoError] = useState("");
@@ -140,6 +141,7 @@ export default function Page() {
           body: JSON.stringify({
             message: question,
             thread_id: threadId,
+            provider: chatProvider,
             local_only: true,
             include_context: true,
           }),
@@ -264,7 +266,7 @@ export default function Page() {
         </header>
         <div className="content">
           {page === "Home" && <Home workspace={workspace} datasets={datasets} onNavigate={setPage} />}
-          {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} busy={chatBusy} error={chatError} />}
+          {page === "Chat" && <Chat messages={messages} prompt={prompt} setPrompt={setPrompt} submit={submitChat} busy={chatBusy} error={chatError} provider={chatProvider} setProvider={setChatProvider} />}
           {page === "Knowledge" && <Knowledge datasets={datasets} />}
           {page === "Data sources" && (
             <DataSources
@@ -343,9 +345,9 @@ function Home({ workspace, datasets, onNavigate }: { workspace?: Workspace; data
   </>;
 }
 
-function Chat({ messages, prompt, setPrompt, submit, busy, error }: { messages: Message[]; prompt: string; setPrompt: (value: string) => void; submit: (event: FormEvent) => void; busy: boolean; error: string }) {
+function Chat({ messages, prompt, setPrompt, submit, busy, error, provider, setProvider }: { messages: Message[]; prompt: string; setPrompt: (value: string) => void; submit: (event: FormEvent) => void; busy: boolean; error: string; provider: Provider["provider"]; setProvider: (provider: Provider["provider"]) => void }) {
   const suggestions = ["Summarize vendor spend", "Find authentication policies", "Show high-priority tickets"];
-  return <div className="chat-page"><PageHeader title="Chat" description="Ask questions across your workspace and keep the reasoning trail." /><div className="chat-layout"><div className="chat-window">{messages.length === 0 ? <div className="empty-chat"><div className="sparkle">✦</div><h2>What would you like to know?</h2><p className="muted">Ask about policies, customers, spend, employees, or connected sources.</p><div className="suggestions">{suggestions.map((item) => <button key={item} onClick={() => setPrompt(item)}>{item}</button>)}</div></div> : messages.map((message, index) => <div className={`message ${message.role}`} key={`${message.role}-${index}`}><span className="message-avatar">{message.role === "user" ? "You" : "MW"}</span><div><b>{message.role === "user" ? "You" : "MindWeave"}</b><p>{message.content}</p>{message.role === "assistant" && <small className="citation-note">Retrieved citations are included in the response context.</small>}</div></div>)}{busy && <p className="muted chat-loading">MindWeave is retrieving context and thinking…</p>}{error && <p className="error">{error}</p>}</div><form className="chat-composer" onSubmit={submit}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything about your workspace..." rows={2} /><div className="composer-footer"><span className="muted small">Ollama · local retrieval · persistent thread</span><button className="primary-button" type="submit" disabled={busy}> {busy ? "Thinking…" : "Send ↑"}</button></div></form></div></div>;
+  return <div className="chat-page"><PageHeader title="Chat" description="Ask questions across your workspace and keep the reasoning trail." /><div className="chat-layout"><div className="chat-window">{messages.length === 0 ? <div className="empty-chat"><div className="sparkle">✦</div><h2>What would you like to know?</h2><p className="muted">Ask about policies, customers, spend, employees, or connected sources.</p><div className="suggestions">{suggestions.map((item) => <button key={item} onClick={() => setPrompt(item)}>{item}</button>)}</div></div> : messages.map((message, index) => <div className={`message ${message.role}`} key={`${message.role}-${index}`}><span className="message-avatar">{message.role === "user" ? "You" : "MW"}</span><div><b>{message.role === "user" ? "You" : "MindWeave"}</b><p>{message.content}</p>{message.role === "assistant" && <small className="citation-note">Retrieved citations are included in the response context.</small>}</div></div>)}{busy && <p className="muted chat-loading">MindWeave is retrieving context and thinking…</p>}{error && <p className="error">{error}</p>}</div><form className="chat-composer" onSubmit={submit}><textarea value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="Ask anything about your workspace..." rows={2} /><div className="composer-footer"><label className="chat-provider">Provider<select value={provider} onChange={(event) => setProvider(event.target.value as Provider["provider"])}><option value="ollama">Ollama</option><option value="groq">Groq</option><option value="google">Google AI Studio</option><option value="huggingface">Hugging Face</option></select></label><button className="primary-button" type="submit" disabled={busy}>{busy ? "Thinking…" : "Send ↑"}</button></div></form></div></div>;
 }
 
 function Models({ token, workspaceId }: { token: string; workspaceId: string }) {
